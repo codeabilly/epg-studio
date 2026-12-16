@@ -1,0 +1,231 @@
+import type {
+  Channel,
+  ExportPreview,
+  Preset,
+  PresetChannel,
+  Programme,
+  Source,
+} from '~/types/epg';
+
+const pendingSaves = new Set<Promise<unknown>>();
+
+function trackSave<T>(promise: Promise<T>): Promise<T> {
+  pendingSaves.add(promise);
+  promise.finally(() => {
+    pendingSaves.delete(promise);
+  });
+  return promise;
+}
+
+export function createApi(fetcher: typeof $fetch = $fetch) {
+  async function request<T>(url: string, options?: Parameters<typeof $fetch<T>>[1]): Promise<T> {
+    try {
+      return await fetcher<T>(url, options);
+    } catch (err: unknown) {
+      const e = err as {
+        data?: { error?: unknown; message?: unknown; statusMessage?: unknown };
+        statusMessage?: string;
+        message?: string;
+      };
+      const apiError =
+        typeof e?.data?.error === 'string'
+          ? e.data.error
+          : typeof e?.data?.message === 'string'
+            ? e.data.message
+            : typeof e?.data?.statusMessage === 'string'
+              ? e.data.statusMessage
+              : undefined;
+      throw new Error(apiError || e?.statusMessage || e?.message || 'Request failed');
+    }
+  }
+
+  return {
+    async waitForPendingSaves(): Promise<void> {
+      if (pendingSaves.size > 0) {
+        await Promise.allSettled(Array.from(pendingSaves));
+      }
+    },
+
+    // Sources
+    async getSources(): Promise<Source[]> {
+      const data = await request<{ sources: Source[] }>('/api/sources');
+      return data.sources;
+    },
+
+    async addSource(url: string, name?: string): Promise<Source> {
+      const data = await request<{ source: Source }>('/api/sources', {
+        method: 'POST',
+        body: { url, name },
+      });
+      return data.source;
+    },
+
+    async importXml(name: string, xmlContent: string): Promise<Source> {
+      const data = await request<{ source: Source }>('/api/sources/import-xml', {
+        method: 'POST',
+        body: { name, xmlContent },
+      });
+      return data.source;
+    },
+
+    async refreshSource(id: string): Promise<Source> {
+      const data = await request<{ source: Source }>(`/api/sources/${id}/refresh`, {
+        method: 'POST',
+      });
+      return data.source;
+    },
+
+    async deleteSource(id: string): Promise<void> {
+      await request(`/api/sources/${id}`, { method: 'DELETE' });
+    },
+
+    // Channels & Programmes
+    async getChannels(sourceId?: string | null, query?: string): Promise<Channel[]> {
+      const params = new URLSearchParams();
+      if (sourceId) params.set('sourceId', sourceId);
+      if (query) params.set('q', query);
+      const qs = params.toString();
+      const data = await request<{ channels: Channel[] }>(`/api/channels${qs ? `?${qs}` : ''}`);
+      return data.channels;
+    },
+
+    async getProgrammes(sourceId: string, channelXmlId: string): Promise<Programme[]> {
+      const params = new URLSearchParams({
+        sourceId,
+        channelXmlId,
+        limit: '200',
+      });
+      const data = await request<{ programmes: Programme[] }>(`/api/programmes?${params.toString()}`);
+      return data.programmes;
+    },
+
+    // Presets
+    async getPresets(): Promise<Preset[]> {
+      const data = await request<{ presets: Preset[] }>('/api/presets');
+      return data.presets;
+    },
+
+    async createPreset(payload: {
+      name: string;
+      description?: string;
+      sourceId?: string | null;
+      xmlUrl?: string;
+      xmlContent?: string;
+      xmlFileName?: string;
+    }): Promise<Preset> {
+      const data = await request<{ preset: Preset }>('/api/presets', {
+        method: 'POST',
+        body: {
+          name: payload.name,
+          description: payload.description,
+          ...(payload.sourceId ? { sourceId: payload.sourceId } : {}),
+          ...(payload.xmlUrl ? { xmlUrl: payload.xmlUrl } : {}),
+          ...(payload.xmlContent !== undefined ? { xmlContent: payload.xmlContent } : {}),
+          ...(payload.xmlFileName ? { xmlFileName: payload.xmlFileName } : {}),
+        },
+      });
+      return data.preset;
+    },
+
+    async updatePreset(id: string, payload: { name?: string; description?: string }): Promise<Preset> {
+      const data = await request<{ preset: Preset }>(`/api/presets/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      return data.preset;
+    },
+
+    async deletePreset(id: string): Promise<void> {
+      await request(`/api/presets/${id}`, { method: 'DELETE' });
+    },
+
+    async duplicatePreset(id: string, name?: string): Promise<Preset> {
+      const data = await request<{ preset: Preset }>(`/api/presets/${id}/duplicate`, {
+        method: 'POST',
+        body: { name },
+      });
+      return data.preset;
+    },
+
+    async getPresetChannels(presetId: string): Promise<{ preset: Preset; channels: PresetChannel[] }> {
+      return request(`/api/presets/${presetId}/channels`);
+    },
+
+    async addPresetChannels(
+      presetId: string,
+      items: Array<{
+        output_channel_id: string;
+        output_display_name: string;
+        output_icon_url?: string | null;
+        sources: Array<{
+          source_id: string;
+          channel_xml_id: string;
+        }>;
+        is_selected?: boolean;
+      }>,
+    ): Promise<{ added: number }> {
+      return trackSave(
+        request(`/api/presets/${presetId}/channels`, {
+          method: 'POST',
+          body: { items },
+        }),
+      );
+    },
+
+    async updatePresetChannel(
+      presetId: string,
+      channelRowId: string,
+      patch: Partial<{
+        output_channel_id: string;
+        output_display_name: string;
+        output_icon_url: string | null;
+        sources: Array<{
+          source_id: string;
+          channel_xml_id: string;
+        }>;
+        is_selected: boolean;
+        sort_order: number;
+      }>,
+    ): Promise<void> {
+      await trackSave(
+        request(`/api/presets/${presetId}/channels/${channelRowId}`, {
+          method: 'PATCH',
+          body: patch,
+        }),
+      );
+    },
+
+    async bulkSelectPresetChannels(
+      presetId: string,
+      isSelected: boolean,
+      ids?: string[],
+    ): Promise<void> {
+      await trackSave(
+        request(`/api/presets/${presetId}/channels/select`, {
+          method: 'POST',
+          body: { is_selected: isSelected, ids },
+        }),
+      );
+    },
+
+    async removePresetChannel(presetId: string, channelRowId: string): Promise<void> {
+      await trackSave(
+        request(`/api/presets/${presetId}/channels/${channelRowId}`, {
+          method: 'DELETE',
+        }),
+      );
+    },
+
+    // Export
+    async getExportPreview(presetId: string, channelIds?: string[]): Promise<ExportPreview> {
+      const params = new URLSearchParams();
+      if (channelIds && channelIds.length > 0) {
+        params.set('channelIds', channelIds.join(','));
+      }
+      const qs = params.toString();
+      return request(`/api/presets/${presetId}/preview${qs ? `?${qs}` : ''}`);
+    },
+  };
+}
+
+export const api = createApi($fetch);

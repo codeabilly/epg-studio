@@ -1,0 +1,348 @@
+<script setup lang="ts">
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileCode2,
+  FolderSearch,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from 'lucide-vue-next';
+import type { Source } from '~/types/epg';
+import { formatNumber, formatTimestamp as formatUtcOrLocalTimestamp, useHydrated } from '~/utils/format';
+
+definePageMeta({ auth: true });
+useHead({ title: 'Sources — EPG Studio' });
+
+const api = useApi();
+const { sources, loadingSources, refreshAll } = useWorkspaceData();
+const isHydrated = useHydrated();
+
+const urlInput = ref('');
+const nameInput = ref('');
+const submitting = ref(false);
+const refreshingId = ref<string | null>(null);
+const deletingId = ref<string | null>(null);
+const errorMsg = ref<string | null>(null);
+const successMsg = ref<string | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+
+function formatTimestamp(iso: string | null): string {
+  return formatUtcOrLocalTimestamp(iso, isHydrated.value);
+}
+
+async function handleAddSource() {
+  errorMsg.value = null;
+  successMsg.value = null;
+  const trimmedUrl = urlInput.value.trim();
+  if (!trimmedUrl) {
+    errorMsg.value = 'Enter an XMLTV source URL (.xml or .xml.gz).';
+    return;
+  }
+
+  submitting.value = true;
+  try {
+    const source = await api.addSource(trimmedUrl, nameInput.value.trim() || undefined);
+    urlInput.value = '';
+    nameInput.value = '';
+    successMsg.value = `Parsed "${source.name}" into SQLite (${source.channel_count} channels, ${source.programme_count} programmes).`;
+    await refreshAll();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to fetch and parse source.';
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function handleRefresh(source: Source) {
+  errorMsg.value = null;
+  successMsg.value = null;
+  refreshingId.value = source.id;
+  try {
+    const updated = await api.refreshSource(source.id);
+    successMsg.value = `Refreshed "${updated.name}" (${updated.channel_count} channels, ${updated.programme_count} programmes).`;
+    await refreshAll();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to refresh source.';
+    await refreshAll();
+  } finally {
+    refreshingId.value = null;
+  }
+}
+
+async function handleDelete(source: Source) {
+  errorMsg.value = null;
+  successMsg.value = null;
+  deletingId.value = source.id;
+  try {
+    await api.deleteSource(source.id);
+    successMsg.value = `Removed "${source.name}" from SQLite.`;
+    await refreshAll();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to delete source.';
+  } finally {
+    deletingId.value = null;
+  }
+}
+
+function triggerFileUpload() {
+  fileInputRef.value?.click();
+}
+
+async function handleFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+
+  errorMsg.value = null;
+  successMsg.value = null;
+  submitting.value = true;
+
+  try {
+    const text = await file.text();
+    const baseName = file.name.replace(/\.xml$/i, '') || 'Uploaded XMLTV';
+    const source = await api.importXml(baseName, text);
+    successMsg.value = `Imported "${source.name}" (${source.channel_count} channels, ${source.programme_count} programmes).`;
+    await refreshAll();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to parse uploaded XML file.';
+  } finally {
+    submitting.value = false;
+    input.value = '';
+  }
+}
+</script>
+
+<template>
+  <div class="space-y-6">
+    <!-- Ingestion Bar -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-4">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">Import EPG Source URL</h2>
+          <p class="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+            Fetch any public <span class="font-mono text-xs text-slate-700 dark:text-slate-300">.xml</span> or
+            <span class="font-mono text-xs text-slate-700 dark:text-slate-300">.xml.gz</span> XMLTV feed and store its
+            channels and programmes in SQLite.
+          </p>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <input
+            ref="fileInputRef"
+            type="file"
+            accept=".xml,text/xml,application/xml"
+            class="hidden"
+            @change="handleFileSelected"
+          />
+          <button
+            type="button"
+            :disabled="submitting"
+            class="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+            @click="triggerFileUpload"
+          >
+            <Upload class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <span>Upload Local .xml</span>
+          </button>
+        </div>
+      </div>
+
+      <form class="grid grid-cols-1 md:grid-cols-12 gap-3" @submit.prevent="handleAddSource">
+        <div class="md:col-span-6">
+          <label for="epg-url" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            Source XMLTV URL
+          </label>
+          <div class="relative">
+            <Link2 class="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="epg-url"
+              v-model="urlInput"
+              type="url"
+              required
+              placeholder="https://example.org/epg/guide.xml.gz"
+              class="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+            />
+          </div>
+        </div>
+
+        <div class="md:col-span-4">
+          <label for="epg-name" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            Source Label (Optional)
+          </label>
+          <input
+            id="epg-name"
+            v-model="nameInput"
+            type="text"
+            placeholder="e.g. UK Freeview Guide"
+            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+          />
+        </div>
+
+        <div class="md:col-span-2 flex items-end">
+          <button
+            type="submit"
+            :disabled="submitting"
+            class="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />
+            <span>{{ submitting ? 'Parsing...' : 'Fetch & Parse' }}</span>
+          </button>
+        </div>
+      </form>
+
+      <div
+        v-if="errorMsg"
+        class="mt-3 flex items-start gap-2.5 p-3 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 text-sm text-red-800 dark:text-red-200"
+      >
+        <AlertCircle class="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+        <span>{{ errorMsg }}</span>
+      </div>
+
+      <div
+        v-if="successMsg"
+        class="mt-3 flex items-center justify-between gap-3 p-3 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-sm text-emerald-900 dark:text-emerald-200"
+      >
+        <div class="flex items-center gap-2.5">
+          <CheckCircle2 class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <span>{{ successMsg }}</span>
+        </div>
+        <NuxtLink
+          to="/presets"
+          class="text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:underline whitespace-nowrap shrink-0"
+        >
+          Configure Presets
+        </NuxtLink>
+      </div>
+    </section>
+
+    <!-- Sources Table -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Parsed SQLite Sources</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            {{ sources.length }} {{ sources.length === 1 ? 'source' : 'sources' }} stored locally
+          </p>
+        </div>
+      </div>
+
+      <div v-if="loadingSources && sources.length === 0" class="p-6 space-y-3">
+        <div class="h-10 bg-slate-100 dark:bg-slate-800 rounded animate-pulse"></div>
+        <div class="h-10 bg-slate-100 dark:bg-slate-800 rounded animate-pulse"></div>
+      </div>
+
+      <div v-else-if="sources.length === 0" class="px-6 py-12 text-center">
+        <FileCode2 class="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
+        <h4 class="text-sm font-semibold text-slate-900 dark:text-slate-100">No EPG sources parsed yet</h4>
+        <p class="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
+          Paste a remote XMLTV URL above or upload a local <span class="font-mono text-xs">.xml</span>
+          file to begin building channel presets.
+        </p>
+      </div>
+
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-medium text-slate-600 dark:text-slate-400">
+              <th class="py-2.5 px-4">Source Name</th>
+              <th class="py-2.5 px-4">Feed URL</th>
+              <th class="py-2.5 px-4 text-right">Channels</th>
+              <th class="py-2.5 px-4 text-right">Programmes</th>
+              <th class="py-2.5 px-4">Last Parsed</th>
+              <th class="py-2.5 px-4">Status</th>
+              <th class="py-2.5 px-4 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+            <tr
+              v-for="source in sources"
+              :key="source.id"
+              class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+            >
+              <td class="py-3 px-4 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                {{ source.name }}
+              </td>
+              <td class="py-3 px-4 max-w-[260px]">
+                <div
+                  class="font-mono text-xs text-slate-500 dark:text-slate-400 truncate"
+                  :title="source.url"
+                >
+                  {{ source.url }}
+                </div>
+              </td>
+              <td class="py-3 px-4 text-right font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
+                {{ formatNumber(source.channel_count) }}
+              </td>
+              <td class="py-3 px-4 text-right font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
+                {{ formatNumber(source.programme_count) }}
+              </td>
+              <td class="py-3 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                {{ formatTimestamp(source.last_fetched_at) }}
+              </td>
+              <td class="py-3 px-4 whitespace-nowrap">
+                <span
+                  v-if="source.status === 'ready'"
+                  class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                >
+                  <CheckCircle2 class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Ready</span>
+                </span>
+                <span
+                  v-else-if="source.status === 'error'"
+                  class="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400"
+                  :title="source.error_message || 'Parse error'"
+                >
+                  <AlertCircle class="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+                  <span>Error</span>
+                </span>
+                <span
+                  v-else
+                  class="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400"
+                >
+                  <Loader2 class="w-3.5 h-3.5 animate-spin text-amber-600 dark:text-amber-400" />
+                  <span>Fetching</span>
+                </span>
+              </td>
+              <td class="py-3 px-4 text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  <NuxtLink
+                    :to="`/explorer?sourceId=${source.id}`"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
+                  >
+                    <FolderSearch class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                    <span>Explore</span>
+                  </NuxtLink>
+                  <button
+                    v-if="!source.url.startsWith('manual://')"
+                    type="button"
+                    :disabled="refreshingId === source.id"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors disabled:opacity-50"
+                    title="Re-fetch and re-parse from URL"
+                    @click="handleRefresh(source)"
+                  >
+                    <RefreshCw
+                      class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400"
+                      :class="{ 'animate-spin': refreshingId === source.id }"
+                    />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="deletingId === source.id"
+                    class="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-red-50 dark:hover:bg-red-950/50 hover:border-red-200 dark:hover:border-red-800/70 transition-colors disabled:opacity-50"
+                    title="Delete source from SQLite"
+                    @click="handleDelete(source)"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</template>

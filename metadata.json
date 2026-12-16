@@ -1,0 +1,5 @@
+{
+  "name": "EPG Studio",
+  "description": "Parse XMLTV EPG feeds into SQLite, build channel-based source presets, and export customized .xml and .xml.gz schedules.",
+  "requestFramePermissions": []
+}

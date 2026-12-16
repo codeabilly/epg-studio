@@ -1,0 +1,231 @@
+<script setup lang="ts">
+import { ArrowRight, Copy, Download, Layers, Plus, Trash2 } from 'lucide-vue-next';
+import type { CreatePresetSubmitPayload } from '~/components/CreatePresetModal.vue';
+import type { Preset } from '~/types/epg';
+import { formatTimestamp as formatUtcOrLocalTimestamp, useHydrated } from '~/utils/format';
+
+definePageMeta({ auth: true });
+useHead({ title: 'Channel Presets — EPG Studio' });
+
+const api = useApi();
+const { sources, presets, refreshPresets, refreshAll } = useWorkspaceData();
+const isHydrated = useHydrated();
+
+const showCreateModal = ref(false);
+const creatingPreset = ref(false);
+const createModalError = ref<string | null>(null);
+const duplicatingId = ref<string | null>(null);
+const deletingId = ref<string | null>(null);
+const errorMsg = ref<string | null>(null);
+
+function formatTimestamp(iso: string): string {
+  return formatUtcOrLocalTimestamp(iso, isHydrated.value);
+}
+
+function openCreateModal() {
+  createModalError.value = null;
+  showCreateModal.value = true;
+}
+
+async function handleCreatePreset(payload: CreatePresetSubmitPayload) {
+  creatingPreset.value = true;
+  createModalError.value = null;
+  errorMsg.value = null;
+  try {
+    const created = await api.createPreset(payload);
+    showCreateModal.value = false;
+    await refreshAll();
+    await navigateTo(`/presets/${created.slug}`);
+  } catch (err) {
+    createModalError.value = err instanceof Error ? err.message : 'Failed to create preset.';
+  } finally {
+    creatingPreset.value = false;
+  }
+}
+
+async function handleDuplicatePreset(preset: Preset) {
+  if (duplicatingId.value) return;
+  duplicatingId.value = preset.id;
+  errorMsg.value = null;
+  try {
+    const duplicated = await api.duplicatePreset(preset.id);
+    await refreshPresets();
+    await navigateTo(`/presets/${duplicated.slug}`);
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to duplicate preset.';
+  } finally {
+    duplicatingId.value = null;
+  }
+}
+
+async function handleDeletePreset(preset: Preset) {
+  if (deletingId.value) return;
+  deletingId.value = preset.id;
+  errorMsg.value = null;
+  try {
+    await api.deletePreset(preset.id);
+    await refreshPresets();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to delete preset.';
+  } finally {
+    deletingId.value = null;
+  }
+}
+</script>
+
+<template>
+  <div class="space-y-5">
+    <!-- Header Bar -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div>
+        <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">Channel Presets</h2>
+        <p class="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+          Organize output channel lineups and ordered source fallbacks. Open any preset to edit its
+          mappings or jump directly to export.
+        </p>
+      </div>
+
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+        @click="openCreateModal"
+      >
+        <Plus class="w-4 h-4" />
+        <span>New Preset</span>
+      </button>
+    </section>
+
+    <div
+      v-if="errorMsg"
+      class="p-3 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 text-sm text-red-800 dark:text-red-200"
+    >
+      {{ errorMsg }}
+    </div>
+
+    <!-- Empty State -->
+    <div
+      v-if="presets.length === 0"
+      class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-6 py-12 text-center"
+    >
+      <Layers class="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
+      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Create a channel-based preset</h3>
+      <p class="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
+        Presets let you build an ordered fallback list of channels from different sources for every
+        output channel. The first source with programmes available is used in the generated file.
+      </p>
+      <div class="mt-4 flex items-center justify-center gap-3">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
+          @click="openCreateModal"
+        >
+          <Plus class="w-4 h-4" />
+          <span>Create First Preset</span>
+        </button>
+        <NuxtLink
+          v-if="sources.length === 0"
+          to="/sources"
+          class="inline-flex items-center px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
+        >
+          Import EPG Sources First
+        </NuxtLink>
+      </div>
+    </div>
+
+    <!-- Presets Table -->
+    <section
+      v-else
+      class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden"
+    >
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-medium text-slate-600 dark:text-slate-400">
+              <th class="py-2.5 px-5">Preset Name</th>
+              <th class="py-2.5 px-4 text-right">Selected</th>
+              <th class="py-2.5 px-4 text-right">Total Channels</th>
+              <th class="py-2.5 px-4">Updated</th>
+              <th class="py-2.5 px-5 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+            <tr
+              v-for="preset in presets"
+              :key="preset.id"
+              class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+            >
+              <td class="py-3.5 px-5">
+                <NuxtLink
+                  :to="`/presets/${preset.slug}`"
+                  class="font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                >
+                  {{ preset.name }}
+                </NuxtLink>
+                <p
+                  v-if="preset.description"
+                  class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1"
+                >
+                  {{ preset.description }}
+                </p>
+              </td>
+              <td class="py-3.5 px-4 text-right font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
+                {{ preset.selected_channels }}
+              </td>
+              <td class="py-3.5 px-4 text-right font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
+                {{ preset.total_channels }}
+              </td>
+              <td class="py-3.5 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                {{ formatTimestamp(preset.updated_at) }}
+              </td>
+              <td class="py-3.5 px-5 text-right whitespace-nowrap">
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  <NuxtLink
+                    :to="`/presets/${preset.slug}`"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded hover:bg-blue-700 transition-colors"
+                  >
+                    <span>Configure</span>
+                    <ArrowRight class="w-3.5 h-3.5" />
+                  </NuxtLink>
+                  <NuxtLink
+                    :to="`/export/${preset.slug}`"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
+                  >
+                    <Download class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                    <span>Export</span>
+                  </NuxtLink>
+                  <button
+                    type="button"
+                    :disabled="duplicatingId === preset.id"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors disabled:opacity-50"
+                    title="Duplicate preset"
+                    @click="handleDuplicatePreset(preset)"
+                  >
+                    <Copy class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                    <span>{{ duplicatingId === preset.id ? 'Copying...' : 'Duplicate' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="deletingId === preset.id"
+                    class="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-red-50 dark:hover:bg-red-950/50 hover:border-red-200 dark:hover:border-red-800/70 transition-colors disabled:opacity-50"
+                    title="Delete preset"
+                    @click="handleDeletePreset(preset)"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <CreatePresetModal
+      :open="showCreateModal"
+      :creating="creatingPreset"
+      :error="createModalError"
+      @close="showCreateModal = false"
+      @submit="handleCreatePreset"
+    />
+  </div>
+</template>
