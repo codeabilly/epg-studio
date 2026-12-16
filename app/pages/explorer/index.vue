@@ -32,7 +32,9 @@ const { data: initialExplorerData } = await useAsyncData(
         : undefined;
       fetchedActive = matchQuery ?? fetchedChannels[0] ?? null;
       if (fetchedActive) {
-        fetchedProgrammes = await api.getProgrammes(fetchedActive.source_id, fetchedActive.xml_id);
+        fetchedProgrammes = await api.getProgrammes(fetchedActive.source_id, fetchedActive.xml_id, {
+          onlyFuture: true,
+        });
       }
     }
     return {
@@ -99,7 +101,7 @@ async function selectChannel(ch: Channel, updateUrl = true) {
   }
   loadingProgrammes.value = true;
   try {
-    programmes.value = await api.getProgrammes(ch.source_id, ch.xml_id);
+    programmes.value = await api.getProgrammes(ch.source_id, ch.xml_id, { onlyFuture: true });
   } finally {
     loadingProgrammes.value = false;
   }
@@ -294,12 +296,15 @@ function formatTimeRange(p: Programme): string {
             <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
               {{ activeChannel.display_name }}
             </h3>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
               <span class="font-mono">{{ activeChannel.xml_id }}</span>
               <span aria-hidden="true">·</span>
               <span>{{ activeChannel.source_name }}</span>
               <span aria-hidden="true">·</span>
-              <span class="tabular-nums">{{ activeChannel.programme_count }} programmes</span>
+              <span class="tabular-nums">
+                <template v-if="!loadingProgrammes">{{ programmes.length }} upcoming</template>
+                <template v-else>{{ activeChannel.programme_count }} programmes</template>
+              </span>
             </p>
           </div>
 
@@ -350,7 +355,12 @@ function formatTimeRange(p: Programme): string {
         </div>
 
         <div v-else-if="programmes.length === 0" class="p-10 text-center text-sm text-slate-500 dark:text-slate-400 my-auto">
-          This channel has channel metadata defined in the XML, but 0 programme entries in this source.
+          <template v-if="activeChannel.programme_count > 0">
+            No upcoming programmes with a future end time for this channel.
+          </template>
+          <template v-else>
+            This channel has channel metadata defined in the XML, but 0 programme entries in this source.
+          </template>
         </div>
 
         <div v-else class="divide-y divide-slate-200 dark:divide-slate-800 overflow-y-auto flex-1">

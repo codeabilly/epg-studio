@@ -89,12 +89,19 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       return data.channels;
     },
 
-    async getProgrammes(sourceId: string, channelXmlId: string): Promise<Programme[]> {
+    async getProgrammes(
+      sourceId: string,
+      channelXmlId: string,
+      options?: { onlyFuture?: boolean },
+    ): Promise<Programme[]> {
       const params = new URLSearchParams({
         sourceId,
         channelXmlId,
         limit: '200',
       });
+      if (options?.onlyFuture) {
+        params.set('onlyFuture', '1');
+      }
       const data = await request<{ programmes: Programme[] }>(`/api/programmes?${params.toString()}`);
       return data.programmes;
     },
