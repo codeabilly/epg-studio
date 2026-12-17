@@ -89,6 +89,15 @@ export const sources = sqliteTable(
     name: text('name').notNull(),
     url: text('url').notNull(),
     programme_filter: text('programme_filter'),
+    programme_filter_match_mode: text('programme_filter_match_mode')
+      .$type<'contains' | 'starts_with' | 'ends_with' | 'exact'>()
+      .notNull()
+      .default('contains'),
+    programme_filter_case_sensitive: integer('programme_filter_case_sensitive', {
+      mode: 'boolean',
+    })
+      .notNull()
+      .default(false),
     last_fetched_at: text('last_fetched_at'),
     status: text('status').$type<'ready' | 'fetching' | 'error'>().notNull().default('ready'),
     error_message: text('error_message'),

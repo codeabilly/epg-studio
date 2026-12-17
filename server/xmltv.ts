@@ -229,22 +229,76 @@ export function parseXmltvContent(xmlText: string): {
   return { channels, programmes };
 }
 
+export type ProgrammeFilterMatchMode = 'contains' | 'starts_with' | 'ends_with' | 'exact';
+
+export const VALID_PROGRAMME_FILTER_MATCH_MODES = new Set<ProgrammeFilterMatchMode>([
+  'contains',
+  'starts_with',
+  'ends_with',
+  'exact',
+]);
+
+export function matchesProgrammeFilterText(
+  value: string | null | undefined,
+  needle: string,
+  matchMode: ProgrammeFilterMatchMode = 'contains',
+  caseSensitive = false,
+): boolean {
+  if (!value) return false;
+  const trimmedNeedle = needle.trim();
+  if (!trimmedNeedle) return false;
+
+  const candidate = caseSensitive ? value.trim() : value.trim().toLowerCase();
+  const target = caseSensitive ? trimmedNeedle : trimmedNeedle.toLowerCase();
+
+  switch (matchMode) {
+    case 'exact':
+      return candidate === target;
+    case 'starts_with':
+      return candidate.startsWith(target);
+    case 'ends_with':
+      return candidate.endsWith(target);
+    case 'contains':
+    default:
+      return candidate.includes(target);
+  }
+}
+
+export function doesProgrammeMatchFilter(
+  programme: { title: string; description: string | null },
+  excludeText: string | null | undefined,
+  matchMode: ProgrammeFilterMatchMode = 'contains',
+  caseSensitive = false,
+): boolean {
+  const needle = typeof excludeText === 'string' ? excludeText.trim() : '';
+  if (!needle) return false;
+  return (
+    matchesProgrammeFilterText(programme.title, needle, matchMode, caseSensitive) ||
+    matchesProgrammeFilterText(programme.description, needle, matchMode, caseSensitive)
+  );
+}
+
 export function filterProgrammesByExcludedText(
   programmes: ParsedProgrammeInput[],
   excludeText: string | null | undefined,
+  options?: {
+    matchMode?: ProgrammeFilterMatchMode;
+    caseSensitive?: boolean;
+  },
 ): { filtered: ParsedProgrammeInput[]; excludedCount: number } {
-  const needle = typeof excludeText === 'string' ? excludeText.trim().toLowerCase() : '';
+  const needle = typeof excludeText === 'string' ? excludeText.trim() : '';
   if (!needle) {
     return { filtered: programmes, excludedCount: 0 };
   }
+
+  const matchMode = options?.matchMode ?? 'contains';
+  const caseSensitive = options?.caseSensitive === true;
 
   const filtered: ParsedProgrammeInput[] = [];
   let excludedCount = 0;
 
   for (const prog of programmes) {
-    const inTitle = prog.title.toLowerCase().includes(needle);
-    const inDescription = prog.description ? prog.description.toLowerCase().includes(needle) : false;
-    if (inTitle || inDescription) {
+    if (doesProgrammeMatchFilter(prog, needle, matchMode, caseSensitive)) {
       excludedCount++;
     } else {
       filtered.push(prog);
@@ -252,6 +306,61 @@ export function filterProgrammesByExcludedText(
   }
 
   return { filtered, excludedCount };
+}
+
+export function parseProgrammeFilterInput(body: Record<string, unknown>): {
+  programmeFilter: string | null;
+  matchMode: ProgrammeFilterMatchMode;
+  caseSensitive: boolean;
+} {
+  if (
+    body?.programmeFilter !== undefined &&
+    body?.programmeFilter !== null &&
+    typeof body.programmeFilter !== 'string'
+  ) {
+    throw new Error('Programme filter must be a string.');
+  }
+
+  const rawFilter = typeof body?.programmeFilter === 'string' ? body.programmeFilter.trim() : '';
+  if (rawFilter.length > 200) {
+    throw new Error('Programme filter string cannot exceed 200 characters.');
+  }
+
+  let matchMode: ProgrammeFilterMatchMode = 'contains';
+  if (
+    body?.programmeFilterMatchMode !== undefined &&
+    body?.programmeFilterMatchMode !== null &&
+    body?.programmeFilterMatchMode !== ''
+  ) {
+    if (
+      typeof body.programmeFilterMatchMode !== 'string' ||
+      !VALID_PROGRAMME_FILTER_MATCH_MODES.has(
+        body.programmeFilterMatchMode.trim() as ProgrammeFilterMatchMode,
+      )
+    ) {
+      throw new Error(
+        'Invalid match mode. Use contains, starts_with, ends_with, or exact.',
+      );
+    }
+    matchMode = body.programmeFilterMatchMode.trim() as ProgrammeFilterMatchMode;
+  }
+
+  let caseSensitive = false;
+  if (
+    body?.programmeFilterCaseSensitive !== undefined &&
+    body?.programmeFilterCaseSensitive !== null
+  ) {
+    if (typeof body.programmeFilterCaseSensitive !== 'boolean') {
+      throw new Error('programmeFilterCaseSensitive must be a boolean.');
+    }
+    caseSensitive = body.programmeFilterCaseSensitive;
+  }
+
+  return {
+    programmeFilter: rawFilter || null,
+    matchMode,
+    caseSensitive,
+  };
 }
 
 export interface ExtractedXmltvChannel {

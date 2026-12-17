@@ -1,0 +1,2 @@
+ALTER TABLE `sources` ADD `programme_filter_match_mode` text DEFAULT 'contains' NOT NULL;--> statement-breakpoint
+ALTER TABLE `sources` ADD `programme_filter_case_sensitive` integer DEFAULT false NOT NULL;

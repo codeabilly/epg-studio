@@ -4,6 +4,7 @@ import type {
   Preset,
   PresetChannel,
   Programme,
+  ProgrammeFilterMatchMode,
   Source,
   UpdatePresetXmlResult,
 } from '~/types/epg';
@@ -57,6 +58,10 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       url: string,
       name?: string,
       programmeFilter?: string,
+      options?: {
+        matchMode?: ProgrammeFilterMatchMode;
+        caseSensitive?: boolean;
+      },
     ): Promise<Source & { excludedProgrammesCount?: number }> {
       const data = await request<{ source: Source; excludedProgrammesCount?: number }>(
         '/api/sources',
@@ -66,6 +71,10 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
             url,
             name,
             ...(programmeFilter ? { programmeFilter } : {}),
+            ...(options?.matchMode ? { programmeFilterMatchMode: options.matchMode } : {}),
+            ...(options?.caseSensitive !== undefined
+              ? { programmeFilterCaseSensitive: options.caseSensitive }
+              : {}),
           },
         },
       );
@@ -79,6 +88,10 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       name: string,
       xmlContent: string,
       programmeFilter?: string,
+      options?: {
+        matchMode?: ProgrammeFilterMatchMode;
+        caseSensitive?: boolean;
+      },
     ): Promise<Source & { excludedProgrammesCount?: number }> {
       const data = await request<{ source: Source; excludedProgrammesCount?: number }>(
         '/api/sources/import-xml',
@@ -88,6 +101,10 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
             name,
             xmlContent,
             ...(programmeFilter ? { programmeFilter } : {}),
+            ...(options?.matchMode ? { programmeFilterMatchMode: options.matchMode } : {}),
+            ...(options?.caseSensitive !== undefined
+              ? { programmeFilterCaseSensitive: options.caseSensitive }
+              : {}),
           },
         },
       );
@@ -115,7 +132,11 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
     async updateSourceFilter(
       id: string,
       programmeFilter: string | null,
-      applyToExisting = true,
+      options?: {
+        matchMode?: ProgrammeFilterMatchMode;
+        caseSensitive?: boolean;
+        applyToExisting?: boolean;
+      },
     ): Promise<Source & { excludedProgrammesCount?: number }> {
       const data = await request<{ source: Source; excludedProgrammesCount?: number }>(
         `/api/sources/${id}`,
@@ -123,7 +144,9 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
           method: 'PATCH',
           body: {
             programmeFilter,
-            applyToExisting,
+            programmeFilterMatchMode: options?.matchMode ?? 'contains',
+            programmeFilterCaseSensitive: options?.caseSensitive === true,
+            applyToExisting: options?.applyToExisting !== false,
           },
         },
       );
@@ -138,10 +161,15 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
     },
 
     // Channels & Programmes
-    async getChannels(sourceId?: string | null, query?: string): Promise<Channel[]> {
+    async getChannels(
+      sourceId?: string | null,
+      query?: string,
+      options?: { includeNowPlaying?: boolean },
+    ): Promise<Channel[]> {
       const params = new URLSearchParams();
       if (sourceId) params.set('sourceId', sourceId);
       if (query) params.set('q', query);
+      if (options?.includeNowPlaying) params.set('includeNowPlaying', '1');
       const qs = params.toString();
       const data = await request<{ channels: Channel[] }>(`/api/channels${qs ? `?${qs}` : ''}`);
       return data.channels;

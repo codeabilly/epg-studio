@@ -1,8 +1,12 @@
+export type ProgrammeFilterMatchMode = 'contains' | 'starts_with' | 'ends_with' | 'exact';
+
 export interface Source {
   id: string;
   name: string;
   url: string;
   programme_filter: string | null;
+  programme_filter_match_mode: ProgrammeFilterMatchMode;
+  programme_filter_case_sensitive: boolean;
   last_fetched_at: string | null;
   status: 'ready' | 'fetching' | 'error';
   error_message: string | null;
@@ -20,6 +24,7 @@ export interface Channel {
   icon_url: string | null;
   channel_url: string | null;
   programme_count: number;
+  now_playing?: CurrentProgrammePreview | null;
 }
 
 export interface Programme {
@@ -63,6 +68,15 @@ export interface PresetChannelSourceItem {
   is_active_winner: boolean;
 }
 
+export interface CurrentProgrammePreview {
+  title: string;
+  sub_title: string | null;
+  start_iso: string | null;
+  stop_iso: string | null;
+  start_time: string;
+  stop_time: string;
+}
+
 export interface PresetChannel {
   id: string;
   preset_id: string;
@@ -75,6 +89,7 @@ export interface PresetChannel {
   active_source_name: string | null;
   active_channel_xml_id: string | null;
   active_programme_count: number;
+  now_playing: CurrentProgrammePreview | null;
 }
 
 export interface ExportPreview {

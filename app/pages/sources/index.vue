@@ -12,7 +12,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-vue-next';
-import type { Source } from '~/types/epg';
+import type { ProgrammeFilterMatchMode, Source } from '~/types/epg';
 import { formatNumber, formatTimestamp as formatUtcOrLocalTimestamp, useHydrated } from '~/utils/format';
 
 definePageMeta({ auth: true });
@@ -25,6 +25,8 @@ const isHydrated = useHydrated();
 const urlInput = ref('');
 const nameInput = ref('');
 const programmeFilterInput = ref('');
+const programmeFilterMatchMode = ref<ProgrammeFilterMatchMode>('contains');
+const programmeFilterCaseSensitive = ref(false);
 const submitting = ref(false);
 const refreshingId = ref<string | null>(null);
 const deletingId = ref<string | null>(null);
@@ -32,6 +34,18 @@ const errorMsg = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const editingFilterSource = ref<Source | null>(null);
+
+function formatFilterRuleLabel(source: Source): string {
+  const modeMap: Record<ProgrammeFilterMatchMode, string> = {
+    contains: 'contains',
+    starts_with: 'starts with',
+    ends_with: 'ends with',
+    exact: 'exact match',
+  };
+  const modeLabel = modeMap[source.programme_filter_match_mode ?? 'contains'] ?? 'contains';
+  const casingLabel = source.programme_filter_case_sensitive ? ', case-sensitive' : '';
+  return `Excludes (${modeLabel}${casingLabel}): "${source.programme_filter}"`;
+}
 
 function formatTimestamp(iso: string | null): string {
   return formatUtcOrLocalTimestamp(iso, isHydrated.value);
@@ -53,10 +67,18 @@ async function handleAddSource() {
       trimmedUrl,
       nameInput.value.trim() || undefined,
       filterVal,
+      filterVal
+        ? {
+            matchMode: programmeFilterMatchMode.value,
+            caseSensitive: programmeFilterCaseSensitive.value,
+          }
+        : undefined,
     );
     urlInput.value = '';
     nameInput.value = '';
     programmeFilterInput.value = '';
+    programmeFilterMatchMode.value = 'contains';
+    programmeFilterCaseSensitive.value = false;
     const filteredNote =
       (source.excludedProgrammesCount ?? 0) > 0
         ? `; filtered out ${formatNumber(source.excludedProgrammesCount ?? 0)} programmes`
@@ -122,8 +144,20 @@ async function handleFileSelected(event: Event) {
     const text = await file.text();
     const baseName = file.name.replace(/\.xml$/i, '') || 'Uploaded XMLTV';
     const filterVal = programmeFilterInput.value.trim() || undefined;
-    const source = await api.importXml(baseName, text, filterVal);
+    const source = await api.importXml(
+      baseName,
+      text,
+      filterVal,
+      filterVal
+        ? {
+            matchMode: programmeFilterMatchMode.value,
+            caseSensitive: programmeFilterCaseSensitive.value,
+          }
+        : undefined,
+    );
     programmeFilterInput.value = '';
+    programmeFilterMatchMode.value = 'contains';
+    programmeFilterCaseSensitive.value = false;
     const filteredNote =
       (source.excludedProgrammesCount ?? 0) > 0
         ? `; filtered out ${formatNumber(source.excludedProgrammesCount ?? 0)} programmes`
@@ -224,9 +258,9 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
           />
         </div>
 
-        <div class="md:col-span-10">
+        <div class="md:col-span-5">
           <label for="epg-programme-filter" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-            Filter Out Programmes Containing (Optional)
+            Filter Out Programmes (Optional)
           </label>
           <div class="relative">
             <ListFilter class="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -235,16 +269,43 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
               v-model="programmeFilterInput"
               type="text"
               maxlength="200"
-              placeholder="e.g. Placeholder, Teleshopping, No EPG Information"
+              placeholder="e.g. Placeholder, Teleshopping, No EPG Info"
               class="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
             />
           </div>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            Excludes any programme whose title or description contains this text (case-insensitive). Applies to URL fetch, local .xml upload, and source refreshes.
-          </p>
         </div>
 
-        <div class="md:col-span-2 flex items-start md:pt-5">
+        <div class="md:col-span-3">
+          <label for="epg-programme-match-mode" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            Match Type
+          </label>
+          <select
+            id="epg-programme-match-mode"
+            v-model="programmeFilterMatchMode"
+            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+          >
+            <option value="contains">Contains</option>
+            <option value="starts_with">Starts with</option>
+            <option value="ends_with">Ends with</option>
+            <option value="exact">Exact match</option>
+          </select>
+        </div>
+
+        <div class="md:col-span-2">
+          <label for="epg-programme-case-sensitive" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            Casing
+          </label>
+          <select
+            id="epg-programme-case-sensitive"
+            v-model="programmeFilterCaseSensitive"
+            class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+          >
+            <option :value="false">Case insensitive</option>
+            <option :value="true">Case sensitive</option>
+          </select>
+        </div>
+
+        <div class="md:col-span-2 flex items-end">
           <button
             type="submit"
             :disabled="submitting"
@@ -254,6 +315,10 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
             <span>{{ submitting ? 'Parsing...' : 'Fetch & Parse' }}</span>
           </button>
         </div>
+
+        <p class="md:col-span-12 text-[11px] text-slate-500 dark:text-slate-400 -mt-1">
+          Excludes any programme matching this text in its title or description. Applies to URL fetch, local .xml upload, and source refreshes.
+        </p>
       </form>
 
       <div
@@ -332,11 +397,11 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
                 <button
                   v-if="source.programme_filter"
                   type="button"
-                  class="mt-0.5 inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 truncate max-w-[220px]"
-                  :title="`Edit filter (currently excludes: ${source.programme_filter})`"
+                  class="mt-0.5 inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 truncate max-w-[260px]"
+                  :title="formatFilterRuleLabel(source)"
                   @click="openEditFilterModal(source)"
                 >
-                  <span class="truncate">Excludes: "{{ source.programme_filter }}"</span>
+                  <span class="truncate">{{ formatFilterRuleLabel(source) }}</span>
                   <Pencil class="w-3 h-3 shrink-0" />
                 </button>
               </td>

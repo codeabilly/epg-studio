@@ -48,6 +48,10 @@ export default defineEventHandler(async (event) => {
     const { filtered, excludedCount } = filterProgrammesByExcludedText(
       programmes,
       existing.programme_filter,
+      {
+        matchMode: existing.programme_filter_match_mode,
+        caseSensitive: existing.programme_filter_case_sensitive,
+      },
     );
     replaceSourceData(sourceId, channels, filtered);
 

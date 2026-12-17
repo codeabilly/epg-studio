@@ -1,4 +1,4 @@
-import { and, count, eq, or, sql } from 'drizzle-orm';
+import { and, count, eq, inArray } from 'drizzle-orm';
 import { db } from '../../../db';
 import {
   channels as channelsTable,
@@ -6,10 +6,12 @@ import {
   sources as sourcesTable,
 } from '../../../schema';
 import { parseUuid } from '../../../utils/epg';
+import {
+  doesProgrammeMatchFilter,
+  parseProgrammeFilterInput,
+} from '../../../xmltv';
 
-function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
+const CHUNK_SIZE = 200;
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireUserSession(event);
@@ -30,45 +32,53 @@ export default defineEventHandler(async (event) => {
   }
 
   const body = (await readBody(event).catch(() => ({}))) as Record<string, unknown>;
-  if (
-    body?.programmeFilter !== undefined &&
-    body?.programmeFilter !== null &&
-    typeof body.programmeFilter !== 'string'
-  ) {
+
+  let filterConfig: ReturnType<typeof parseProgrammeFilterInput>;
+  try {
+    filterConfig = parseProgrammeFilterInput(body);
+  } catch (err) {
     setResponseStatus(event, 400);
-    return { error: 'Programme filter must be a string.' };
+    return { error: err instanceof Error ? err.message : 'Invalid programme filter.' };
   }
 
-  const rawFilter = typeof body?.programmeFilter === 'string' ? body.programmeFilter.trim() : '';
-  if (rawFilter.length > 200) {
-    setResponseStatus(event, 400);
-    return { error: 'Programme filter string cannot exceed 200 characters.' };
-  }
-
-  const programmeFilter = rawFilter || null;
   const applyToExisting = body?.applyToExisting !== false;
 
   const { updatedSource, excludedProgrammesCount } = db.transaction((tx) => {
     let excludedCount = 0;
 
-    if (programmeFilter && applyToExisting) {
-      const escaped = escapeLikePattern(programmeFilter.toLowerCase());
-      const pattern = `%${escaped}%`;
+    if (filterConfig.programmeFilter && applyToExisting) {
+      const storedProgrammes = tx
+        .select({
+          id: programmesTable.id,
+          title: programmesTable.title,
+          description: programmesTable.description,
+        })
+        .from(programmesTable)
+        .where(eq(programmesTable.source_id, sourceId))
+        .all();
 
-      const deleted = tx
-        .delete(programmesTable)
-        .where(
-          and(
-            eq(programmesTable.source_id, sourceId),
-            or(
-              sql`LOWER(${programmesTable.title}) LIKE ${pattern} ESCAPE '\\'`,
-              sql`LOWER(COALESCE(${programmesTable.description}, '')) LIKE ${pattern} ESCAPE '\\'`,
-            ),
-          ),
-        )
-        .run();
+      const idsToDelete: string[] = [];
+      for (const prog of storedProgrammes) {
+        if (
+          doesProgrammeMatchFilter(
+            prog,
+            filterConfig.programmeFilter,
+            filterConfig.matchMode,
+            filterConfig.caseSensitive,
+          )
+        ) {
+          idsToDelete.push(prog.id);
+        }
+      }
 
-      excludedCount = deleted.changes;
+      for (let i = 0; i < idsToDelete.length; i += CHUNK_SIZE) {
+        const chunk = idsToDelete.slice(i, i + CHUNK_SIZE);
+        const del = tx
+          .delete(programmesTable)
+          .where(and(eq(programmesTable.source_id, sourceId), inArray(programmesTable.id, chunk)))
+          .run();
+        excludedCount += del.changes;
+      }
 
       if (excludedCount > 0) {
         const counts = tx
@@ -106,7 +116,9 @@ export default defineEventHandler(async (event) => {
         const updated = tx
           .update(sourcesTable)
           .set({
-            programme_filter: programmeFilter,
+            programme_filter: filterConfig.programmeFilter,
+            programme_filter_match_mode: filterConfig.matchMode,
+            programme_filter_case_sensitive: filterConfig.caseSensitive,
             programme_count: totalProgrammes,
           })
           .where(and(eq(sourcesTable.id, sourceId), eq(sourcesTable.user_id, user.id)))
@@ -119,7 +131,11 @@ export default defineEventHandler(async (event) => {
 
     const updated = tx
       .update(sourcesTable)
-      .set({ programme_filter: programmeFilter })
+      .set({
+        programme_filter: filterConfig.programmeFilter,
+        programme_filter_match_mode: filterConfig.matchMode,
+        programme_filter_case_sensitive: filterConfig.caseSensitive,
+      })
       .where(and(eq(sourcesTable.id, sourceId), eq(sourcesTable.user_id, user.id)))
       .returning()
       .get();

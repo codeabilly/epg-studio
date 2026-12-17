@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AlertCircle, ListFilter, Loader2, X } from 'lucide-vue-next';
-import type { Source } from '~/types/epg';
+import type { ProgrammeFilterMatchMode, Source } from '~/types/epg';
 
 const props = defineProps<{
   open: boolean;
@@ -15,6 +15,8 @@ const emit = defineEmits<{
 const api = useApi();
 
 const filterInput = ref('');
+const matchMode = ref<ProgrammeFilterMatchMode>('contains');
+const caseSensitive = ref(false);
 const applyToExisting = ref(true);
 const saving = ref(false);
 const errorMsg = ref<string | null>(null);
@@ -24,6 +26,8 @@ watch(
   ([isOpen, src]) => {
     if (isOpen && src) {
       filterInput.value = src.programme_filter ?? '';
+      matchMode.value = src.programme_filter_match_mode ?? 'contains';
+      caseSensitive.value = Boolean(src.programme_filter_case_sensitive);
       applyToExisting.value = true;
       saving.value = false;
       errorMsg.value = null;
@@ -40,11 +44,11 @@ async function handleSave() {
 
   try {
     const nextFilter = trimmedFilter.value || null;
-    const updated = await api.updateSourceFilter(
-      props.source.id,
-      nextFilter,
-      Boolean(nextFilter) && applyToExisting.value,
-    );
+    const updated = await api.updateSourceFilter(props.source.id, nextFilter, {
+      matchMode: matchMode.value,
+      caseSensitive: caseSensitive.value,
+      applyToExisting: Boolean(nextFilter) && applyToExisting.value,
+    });
     emit('saved', updated);
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to update programme filter.';
@@ -83,7 +87,7 @@ async function handleSave() {
         <div>
           <div class="flex items-center justify-between gap-2 mb-1">
             <label for="edit-source-programme-filter" class="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Filter Out Programmes Containing
+              Filter Out Programmes Text
             </label>
             <button
               v-if="filterInput"
@@ -105,10 +109,43 @@ async function handleSave() {
               class="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
             />
           </div>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-            Excludes any programme whose title or description contains this text (case-insensitive). Leave blank to disable filtering.
-          </p>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="edit-source-match-mode" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Match Type
+            </label>
+            <select
+              id="edit-source-match-mode"
+              v-model="matchMode"
+              class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+            >
+              <option value="contains">Contains</option>
+              <option value="starts_with">Starts with</option>
+              <option value="ends_with">Ends with</option>
+              <option value="exact">Exact match</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="edit-source-case-sensitive" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              Casing
+            </label>
+            <select
+              id="edit-source-case-sensitive"
+              v-model="caseSensitive"
+              class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+            >
+              <option :value="false">Case insensitive</option>
+              <option :value="true">Case sensitive</option>
+            </select>
+          </div>
+        </div>
+
+        <p class="text-[11px] text-slate-500 dark:text-slate-400">
+          Matches against each programme's title or description. Leave text blank to disable filtering.
+        </p>
 
         <label
           v-if="trimmedFilter"

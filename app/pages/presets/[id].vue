@@ -17,13 +17,14 @@ import {
 } from 'lucide-vue-next';
 import type { CreatePresetSubmitPayload } from '~/components/CreatePresetModal.vue';
 import type { Channel, Preset, PresetChannel, UpdatePresetXmlResult } from '~/types/epg';
-import { formatNumber } from '~/utils/format';
+import { formatNumber, formatProgrammeTimeRange, useHydrated } from '~/utils/format';
 
 definePageMeta({ auth: true });
 
 const api = useApi();
 const route = useRoute();
 const { sources, presets, refreshPresets, refreshAll } = useWorkspaceData();
+const isHydrated = useHydrated();
 
 const presetId = computed(() => {
   const raw = route.params.id;
@@ -34,7 +35,7 @@ const { data: initialPresetData } = await useAsyncData(
   () => `preset-detail-${presetId.value ?? 'missing'}`,
   async () => {
     const id = presetId.value;
-    const allChannelsPromise = api.getChannels();
+    const allChannelsPromise = api.getChannels(null, undefined, { includeNowPlaying: true });
     if (!id) {
       const allChannels = await allChannelsPromise.catch(() => [] as Channel[]);
       return {
@@ -140,7 +141,7 @@ function sourceChannelKey(sourceId: string, xmlId: string): string {
 }
 
 async function loadAllSourceChannels() {
-  allSourceChannels.value = await api.getChannels();
+  allSourceChannels.value = await api.getChannels(null, undefined, { includeNowPlaying: true });
 }
 
 async function loadPresetDetails(id: string | null) {
@@ -302,30 +303,6 @@ async function handleRowUpdate(
   }
 }
 
-function toSourcePayload(row: PresetChannel) {
-  return row.sources.map((s) => ({
-    source_id: s.source_id,
-    channel_xml_id: s.channel_xml_id,
-  }));
-}
-
-async function handleMoveSource(row: PresetChannel, index: number, direction: -1 | 1) {
-  const target = index + direction;
-  if (target < 0 || target >= row.sources.length) return;
-  const next = toSourcePayload(row);
-  const [moved] = next.splice(index, 1);
-  if (!moved) return;
-  next.splice(target, 0, moved);
-  await handleRowUpdate(row, { sources: next });
-}
-
-async function handleRemoveSourceAt(row: PresetChannel, index: number) {
-  if (row.sources.length <= 1) return;
-  const next = toSourcePayload(row);
-  next.splice(index, 1);
-  await handleRowUpdate(row, { sources: next });
-}
-
 // Sources & Fallbacks modal helpers
 const allChannelByKey = computed(() => {
   const map = new Map<string, Channel>();
@@ -335,6 +312,13 @@ const allChannelByKey = computed(() => {
   return map;
 });
 
+function getModalSelectedChannel(item: {
+  source_id: string;
+  channel_xml_id: string;
+}): Channel | undefined {
+  return allChannelByKey.value.get(sourceChannelKey(item.source_id, item.channel_xml_id));
+}
+
 const modalFilteredChannels = computed(() => {
   const q = modalChannelSearch.value.trim().toLowerCase();
   return allSourceChannels.value.filter((ch) => {
@@ -343,14 +327,16 @@ const modalFilteredChannels = computed(() => {
     return (
       ch.display_name.toLowerCase().includes(q) ||
       ch.xml_id.toLowerCase().includes(q) ||
-      ch.source_name.toLowerCase().includes(q)
+      ch.source_name.toLowerCase().includes(q) ||
+      (ch.now_playing?.title.toLowerCase().includes(q) ?? false) ||
+      (ch.now_playing?.sub_title?.toLowerCase().includes(q) ?? false)
     );
   });
 });
 
 const modalActiveWinnerIndex = computed(() =>
   modalSelectedSources.value.findIndex((s) => {
-    const ch = allChannelByKey.value.get(sourceChannelKey(s.source_id, s.channel_xml_id));
+    const ch = getModalSelectedChannel(s);
     return (ch?.programme_count ?? 0) > 0;
   }),
 );
@@ -363,6 +349,7 @@ function openSourcesModal(row: PresetChannel) {
     source_id: s.source_id,
     channel_xml_id: s.channel_xml_id,
   }));
+  void loadAllSourceChannels().catch(() => {});
 }
 
 function getModalSourceIndex(ch: Channel): number {
@@ -834,8 +821,9 @@ async function confirmAddPickerChannels() {
           <thead>
             <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-medium text-slate-600 dark:text-slate-400">
               <th class="py-2.5 px-3 w-10 text-center">Export</th>
-              <th class="py-2.5 px-3 w-48">Output Channel</th>
-              <th class="py-2.5 px-3">Source Priority Order (First With Programmes Wins)</th>
+              <th class="py-2.5 px-3 w-56">Output Channel</th>
+              <th class="py-2.5 px-3">Currently Playing</th>
+              <th class="py-2.5 px-3 w-44">Fallbacks</th>
               <th class="py-2.5 px-3 text-right w-28">Resolved</th>
               <th class="py-2.5 px-3 text-right w-12"></th>
             </tr>
@@ -902,106 +890,57 @@ async function confirmAddPickerChannels() {
                 </div>
               </td>
 
-              <!-- Ordered Array of Source Channels (Configured via Modal) -->
-              <td class="py-3 px-3 min-w-[400px]">
-                <div class="space-y-1.5">
-                  <div
-                    v-for="(src, idx) in row.sources"
-                    :key="`${src.id}-${idx}`"
-                    class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border text-xs"
-                    :class="
-                      src.is_active_winner
-                        ? 'bg-emerald-50/40 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60'
-                        : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/80'
-                    "
-                  >
-                    <div class="flex items-center gap-2 min-w-0">
-                      <span class="font-mono text-slate-400 dark:text-slate-500 tabular-nums w-4 text-right shrink-0">
-                        {{ idx + 1 }}.
-                      </span>
-                      <span class="font-medium text-slate-800 dark:text-slate-200 truncate">
-                        {{ src.source_name }}
-                      </span>
-                      <span class="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-                      <span class="text-slate-700 dark:text-slate-300 truncate">
-                        {{ src.channel_display_name || src.channel_xml_id }}
-                      </span>
-                      <span class="font-mono text-slate-400 dark:text-slate-500 truncate hidden sm:inline">
-                        {{ src.channel_xml_id }}
-                      </span>
+              <!-- Currently Playing Preview -->
+              <td class="py-3.5 px-3 min-w-[240px] max-w-md">
+                <div v-if="row.now_playing" class="flex items-start gap-2">
+                  <span
+                    class="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 shrink-0"
+                    aria-hidden="true"
+                  ></span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                      {{ row.now_playing.title }}
                     </div>
-
-                    <div class="flex items-center gap-2 shrink-0">
-                      <span class="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                        {{ src.programme_count }}
-                      </span>
-                      <span
-                        class="w-14 text-right font-medium"
-                        :class="
-                          src.is_active_winner
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : src.programme_count === 0
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-slate-400 dark:text-slate-500'
-                        "
-                      >
-                        {{
-                          src.is_active_winner
-                            ? 'Active'
-                            : src.programme_count === 0
-                              ? 'Empty'
-                              : 'Standby'
-                        }}
-                      </span>
-                      <div class="inline-flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          :disabled="idx === 0"
-                          class="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-30 disabled:pointer-events-none rounded hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
-                          title="Move higher in priority"
-                          @click="handleMoveSource(row, idx, -1)"
-                        >
-                          <ArrowUp class="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          :disabled="idx === row.sources.length - 1"
-                          class="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-30 disabled:pointer-events-none rounded hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
-                          title="Move lower in priority"
-                          @click="handleMoveSource(row, idx, 1)"
-                        >
-                          <ArrowDown class="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          :disabled="row.sources.length <= 1"
-                          class="p-0.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-25 disabled:pointer-events-none rounded hover:bg-red-50 dark:hover:bg-red-950/50"
-                          title="Remove this source"
-                          @click="handleRemoveSourceAt(row, idx)"
-                        >
-                          <X class="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div
-                    v-if="row.sources.length === 0"
-                    class="text-xs text-slate-500 dark:text-slate-400"
-                  >
-                    No sources mapped yet.
-                  </div>
-
-                  <div class="pt-0.5">
-                    <button
-                      type="button"
-                      class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:underline"
-                      @click="openSourcesModal(row)"
+                    <div
+                      v-if="row.now_playing.sub_title"
+                      class="text-xs text-slate-600 dark:text-slate-300 truncate"
                     >
-                      <SlidersHorizontal class="w-3.5 h-3.5" />
-                      <span>Select Sources &amp; Fallbacks</span>
-                    </button>
+                      {{ row.now_playing.sub_title }}
+                    </div>
+                    <div class="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      {{
+                        formatProgrammeTimeRange(
+                          row.now_playing.start_iso,
+                          row.now_playing.stop_iso,
+                          row.now_playing.start_time,
+                          row.now_playing.stop_time,
+                          isHydrated,
+                        )
+                      }}
+                    </div>
                   </div>
+                </div>
+                <div v-else class="text-xs text-slate-400 dark:text-slate-500">
+                  <template v-if="row.sources.length === 0">No sources mapped</template>
+                  <template v-else-if="row.active_programme_count === 0">No EPG programmes</template>
+                  <template v-else>Nothing airing right now</template>
+                </div>
+              </td>
+
+              <!-- Fallback Count & Modal Trigger -->
+              <td class="py-3.5 px-3 whitespace-nowrap">
+                <div class="flex flex-col items-start gap-1.5">
+                  <span class="font-mono text-xs font-medium text-slate-800 dark:text-slate-200 tabular-nums">
+                    {{ row.sources.length }} {{ row.sources.length === 1 ? 'fallback' : 'fallbacks' }}
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
+                    @click="openSourcesModal(row)"
+                  >
+                    <SlidersHorizontal class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                    <span>Edit Fallbacks</span>
+                  </button>
                 </div>
               </td>
 
@@ -1193,16 +1132,16 @@ async function confirmAddPickerChannels() {
       class="fixed inset-0 z-50 bg-slate-900/40 dark:bg-black/65 flex items-center justify-center p-4"
       @click.self="editingSourcesRow = null"
     >
-      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-full max-w-3xl max-h-[85vh] flex flex-col shadow-lg overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-full max-w-5xl max-h-[85vh] flex flex-col shadow-lg overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
           <div class="min-w-0">
             <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
               Sources &amp; Fallbacks — {{ editingSourcesRow.output_display_name }}
             </h3>
             <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Check channels from any source to include in the fallback stack for
+              Check channels from any source on the left to include in the fallback stack for
               <span class="font-mono text-slate-700 dark:text-slate-300">{{ editingSourcesRow.output_channel_id }}</span>.
-              The first channel in priority order with programmes available is exported.
+              The first channel in priority order on the right with programmes available is exported.
             </p>
           </div>
           <button
@@ -1214,177 +1153,246 @@ async function confirmAddPickerChannels() {
           </button>
         </div>
 
-        <!-- Selected Priority Order Stack -->
-        <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 space-y-2 max-h-48 overflow-y-auto">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Selected Priority Order ({{ modalSelectedSources.length }})
-            </span>
-            <span v-if="modalSelectedSources.length === 0" class="text-xs text-red-600 dark:text-red-400">
-              Select at least one channel below
-            </span>
-          </div>
-
-          <div
-            v-for="(item, idx) in modalSelectedSources"
-            :key="`sel-${item.source_id}-${item.channel_xml_id}`"
-            class="flex items-center justify-between gap-2 px-3 py-1.5 bg-white dark:bg-slate-900 border rounded text-xs"
-            :class="
-              idx === modalActiveWinnerIndex
-                ? 'border-emerald-300 dark:border-emerald-700/80'
-                : 'border-slate-200 dark:border-slate-700'
-            "
-          >
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="font-mono text-slate-400 dark:text-slate-500 tabular-nums w-4 text-right shrink-0">
-                {{ idx + 1 }}.
-              </span>
-              <span class="font-medium text-slate-900 dark:text-slate-100 truncate">
-                {{
-                  allChannelByKey.get(sourceChannelKey(item.source_id, item.channel_xml_id))
-                    ?.source_name ?? `Source #${item.source_id}`
-                }}
-              </span>
-              <span class="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-              <span class="text-slate-700 dark:text-slate-300 truncate">
-                {{
-                  allChannelByKey.get(sourceChannelKey(item.source_id, item.channel_xml_id))
-                    ?.display_name ?? item.channel_xml_id
-                }}
-              </span>
-              <span class="font-mono text-slate-400 dark:text-slate-500 truncate hidden sm:inline">
-                {{ item.channel_xml_id }}
-              </span>
-            </div>
-
-            <div class="flex items-center gap-2 shrink-0">
-              <span class="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                {{
-                  allChannelByKey.get(sourceChannelKey(item.source_id, item.channel_xml_id))
-                    ?.programme_count ?? 0
-                }}
-                progs
-              </span>
-              <span
-                class="w-14 text-right font-medium"
-                :class="
-                  idx === modalActiveWinnerIndex
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : (allChannelByKey.get(sourceChannelKey(item.source_id, item.channel_xml_id))
-                          ?.programme_count ?? 0) === 0
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : 'text-slate-400 dark:text-slate-500'
-                "
-              >
-                {{
-                  idx === modalActiveWinnerIndex
-                    ? 'Active'
-                    : (allChannelByKey.get(sourceChannelKey(item.source_id, item.channel_xml_id))
-                          ?.programme_count ?? 0) === 0
-                      ? 'Empty'
-                      : 'Standby'
-                }}
-              </span>
-              <div class="inline-flex items-center gap-0.5">
-                <button
-                  type="button"
-                  :disabled="idx === 0"
-                  class="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-30"
-                  title="Move up"
-                  @click="moveModalSource(idx, -1)"
+        <!-- 2-Column Body: Available Channels (Left) & Selected Fallbacks (Right) -->
+        <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800 overflow-y-auto lg:overflow-hidden">
+          <!-- Left Column: Available Channels -->
+          <div class="flex flex-col min-h-[280px] lg:min-h-0">
+            <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Available Channels ({{ modalFilteredChannels.length }})
+                </span>
+              </div>
+              <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div class="relative flex-1">
+                  <Search class="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    v-model="modalChannelSearch"
+                    type="text"
+                    placeholder="Filter by name, XML ID, source, or now playing..."
+                    class="w-full pl-9 pr-3 py-1.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+                  />
+                </div>
+                <select
+                  v-model="modalSourceFilter"
+                  class="px-3 py-1.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100"
                 >
-                  <ArrowUp class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  :disabled="idx === modalSelectedSources.length - 1"
-                  class="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-30"
-                  title="Move down"
-                  @click="moveModalSource(idx, 1)"
-                >
-                  <ArrowDown class="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  class="p-0.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400"
-                  title="Remove"
-                  @click="removeModalSource(idx)"
-                >
-                  <X class="w-3.5 h-3.5" />
-                </button>
+                  <option :value="null">All Sources</option>
+                  <option v-for="s in sources" :key="s.id" :value="s.id">
+                    {{ s.name }}
+                  </option>
+                </select>
               </div>
             </div>
-          </div>
-        </div>
 
-        <!-- Filter Bar -->
-        <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <div class="relative flex-1">
-            <Search class="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              v-model="modalChannelSearch"
-              type="text"
-              placeholder="Filter channels by name, XML ID, or source..."
-              class="w-full pl-9 pr-3 py-1.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
-            />
+            <div class="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+              <div
+                v-if="modalFilteredChannels.length === 0"
+                class="p-8 text-center text-sm text-slate-500 dark:text-slate-400"
+              >
+                {{
+                  allSourceChannels.length === 0
+                    ? 'No parsed source channels yet. Import an EPG source in Sources first.'
+                    : 'No channels match your filter.'
+                }}
+              </div>
+              <label
+                v-for="ch in modalFilteredChannels"
+                :key="`ms-${ch.source_id}-${ch.xml_id}`"
+                class="flex items-start justify-between gap-3 px-5 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
+              >
+                <div class="flex items-start gap-3 min-w-0">
+                  <input
+                    type="checkbox"
+                    :checked="getModalSourceIndex(ch) >= 0"
+                    class="w-4 h-4 mt-0.5 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-blue-600 focus:ring-blue-600 shrink-0"
+                    @change="toggleModalChannel(ch)"
+                  />
+                  <div class="min-w-0 space-y-0.5">
+                    <div class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">{{ ch.display_name }}</div>
+                    <div class="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
+                      <span class="font-mono">{{ ch.xml_id }}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{{ ch.source_name }}</span>
+                      <span
+                        v-if="getModalSourceIndex(ch) >= 0"
+                        class="font-mono text-blue-600 dark:text-blue-400"
+                      >
+                        · Priority #{{ getModalSourceIndex(ch) + 1 }}
+                      </span>
+                    </div>
+                    <div v-if="ch.now_playing" class="flex items-center gap-1.5 text-xs min-w-0 pt-0.5">
+                      <span
+                        class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                        aria-hidden="true"
+                      ></span>
+                      <span class="font-medium text-slate-800 dark:text-slate-200 truncate">
+                        {{ ch.now_playing.title }}
+                      </span>
+                      <span
+                        v-if="ch.now_playing.sub_title"
+                        class="text-slate-500 dark:text-slate-400 truncate hidden sm:inline"
+                      >
+                        — {{ ch.now_playing.sub_title }}
+                      </span>
+                      <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                        ({{
+                          formatProgrammeTimeRange(
+                            ch.now_playing.start_iso,
+                            ch.now_playing.stop_iso,
+                            ch.now_playing.start_time,
+                            ch.now_playing.stop_time,
+                            isHydrated,
+                          )
+                        }})
+                      </span>
+                    </div>
+                    <div v-else class="text-[11px] text-slate-400 dark:text-slate-500 pt-0.5">
+                      {{ ch.programme_count === 0 ? 'No EPG programmes' : 'Nothing airing right now' }}
+                    </div>
+                  </div>
+                </div>
+                <span class="font-mono text-xs text-slate-600 dark:text-slate-400 tabular-nums shrink-0 pt-0.5">
+                  {{ ch.programme_count }} progs
+                </span>
+              </label>
+            </div>
           </div>
-          <select
-            v-model="modalSourceFilter"
-            class="px-3 py-1.5 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100"
-          >
-            <option :value="null">All Sources</option>
-            <option v-for="s in sources" :key="s.id" :value="s.id">
-              {{ s.name }}
-            </option>
-          </select>
-        </div>
 
-        <!-- Checkbox List of Channels -->
-        <div class="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
-          <div
-            v-if="modalFilteredChannels.length === 0"
-            class="p-8 text-center text-sm text-slate-500 dark:text-slate-400"
-          >
-            {{
-              allSourceChannels.length === 0
-                ? 'No parsed source channels yet. Import an EPG source in Sources first.'
-                : 'No channels match your filter.'
-            }}
-          </div>
-          <label
-            v-for="ch in modalFilteredChannels"
-            :key="`ms-${ch.source_id}-${ch.xml_id}`"
-            class="flex items-center justify-between gap-4 px-5 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
-          >
-            <div class="flex items-center gap-3 min-w-0">
-              <input
-                type="checkbox"
-                :checked="getModalSourceIndex(ch) >= 0"
-                class="w-4 h-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-blue-600 focus:ring-blue-600"
-                @change="toggleModalChannel(ch)"
-              />
-              <div class="min-w-0">
-                <div class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">{{ ch.display_name }}</div>
-                <div class="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
-                  <span class="font-mono">{{ ch.xml_id }}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{{ ch.source_name }}</span>
-                  <span
-                    v-if="getModalSourceIndex(ch) >= 0"
-                    class="font-mono text-blue-600 dark:text-blue-400"
-                  >
-                    · Priority #{{ getModalSourceIndex(ch) + 1 }}
+          <!-- Right Column: Selected Fallbacks -->
+          <div class="flex flex-col min-h-[240px] lg:min-h-0 bg-slate-50/70 dark:bg-slate-800/40">
+            <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Selected Fallbacks ({{ modalSelectedSources.length }})
+              </span>
+              <span v-if="modalSelectedSources.length === 0" class="text-xs text-red-600 dark:text-red-400">
+                Select at least one channel on the left
+              </span>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4 space-y-2">
+              <div
+                v-if="modalSelectedSources.length === 0"
+                class="py-8 text-center text-xs text-slate-500 dark:text-slate-400"
+              >
+                No fallback channels selected yet. Check channels on the left to add them here.
+              </div>
+              <div
+                v-for="(item, idx) in modalSelectedSources"
+                :key="`sel-${item.source_id}-${item.channel_xml_id}`"
+                class="px-3 py-2 bg-white dark:bg-slate-900 border rounded text-xs space-y-1"
+                :class="
+                  idx === modalActiveWinnerIndex
+                    ? 'border-emerald-300 dark:border-emerald-700/80'
+                    : 'border-slate-200 dark:border-slate-700'
+                "
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="font-mono text-slate-400 dark:text-slate-500 tabular-nums w-4 text-right shrink-0">
+                      {{ idx + 1 }}.
+                    </span>
+                    <span class="font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {{ getModalSelectedChannel(item)?.source_name ?? `Source #${item.source_id}` }}
+                    </span>
+                    <span class="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                    <span class="text-slate-700 dark:text-slate-300 truncate">
+                      {{ getModalSelectedChannel(item)?.display_name ?? item.channel_xml_id }}
+                    </span>
+                    <span class="font-mono text-slate-400 dark:text-slate-500 truncate hidden sm:inline">
+                      {{ item.channel_xml_id }}
+                    </span>
+                  </div>
+
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      {{ getModalSelectedChannel(item)?.programme_count ?? 0 }}
+                      progs
+                    </span>
+                    <span
+                      class="w-14 text-right font-medium"
+                      :class="
+                        idx === modalActiveWinnerIndex
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : (getModalSelectedChannel(item)?.programme_count ?? 0) === 0
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-slate-400 dark:text-slate-500'
+                      "
+                    >
+                      {{
+                        idx === modalActiveWinnerIndex
+                          ? 'Active'
+                          : (getModalSelectedChannel(item)?.programme_count ?? 0) === 0
+                            ? 'Empty'
+                            : 'Standby'
+                      }}
+                    </span>
+                    <div class="inline-flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        :disabled="idx === 0"
+                        class="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-30"
+                        title="Move up"
+                        @click="moveModalSource(idx, -1)"
+                      >
+                        <ArrowUp class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        :disabled="idx === modalSelectedSources.length - 1"
+                        class="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-30"
+                        title="Move down"
+                        @click="moveModalSource(idx, 1)"
+                      >
+                        <ArrowDown class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        class="p-0.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400"
+                        title="Remove"
+                        @click="removeModalSource(idx)"
+                      >
+                        <X class="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pl-6 flex items-center gap-2 min-w-0">
+                  <template v-if="getModalSelectedChannel(item)?.now_playing">
+                    <span
+                      class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                      aria-hidden="true"
+                    ></span>
+                    <span class="text-slate-800 dark:text-slate-200 font-medium truncate">
+                      {{ getModalSelectedChannel(item)!.now_playing!.title }}
+                    </span>
+                    <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                      {{
+                        formatProgrammeTimeRange(
+                          getModalSelectedChannel(item)!.now_playing!.start_iso,
+                          getModalSelectedChannel(item)!.now_playing!.stop_iso,
+                          getModalSelectedChannel(item)!.now_playing!.start_time,
+                          getModalSelectedChannel(item)!.now_playing!.stop_time,
+                          isHydrated,
+                        )
+                      }}
+                    </span>
+                  </template>
+                  <span v-else class="text-[11px] text-slate-400 dark:text-slate-500">
+                    {{
+                      (getModalSelectedChannel(item)?.programme_count ?? 0) === 0
+                        ? 'No EPG programmes'
+                        : 'Nothing airing right now'
+                    }}
                   </span>
                 </div>
               </div>
             </div>
-            <span class="font-mono text-xs text-slate-600 dark:text-slate-400 tabular-nums shrink-0">
-              {{ ch.programme_count }} programmes
-            </span>
-          </label>
+          </div>
         </div>
 
-        <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900">
+        <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900 shrink-0">
           <span class="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
             {{ modalSelectedSources.length }} selected
           </span>

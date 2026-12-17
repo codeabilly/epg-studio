@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 import {
   db,
   type PresetChannelSourceRow,
@@ -189,6 +189,69 @@ export function sanitizeIconUrl(raw: unknown): string | null {
   }
 }
 
+export interface NowPlayingPreview {
+  title: string;
+  sub_title: string | null;
+  start_iso: string | null;
+  stop_iso: string | null;
+  start_time: string;
+  stop_time: string;
+}
+
+export function lookupNowPlayingBySourceChannels(
+  channelsBySource: Map<string, Set<string>>,
+): Map<string, NowPlayingPreview> {
+  const nowIso = new Date().toISOString();
+  const nowPlayingByKey = new Map<string, NowPlayingPreview>();
+
+  const CHUNK_SIZE = 200;
+  for (const [sid, xmlIdSet] of channelsBySource.entries()) {
+    const xmlIds = Array.from(xmlIdSet);
+    for (let i = 0; i < xmlIds.length; i += CHUNK_SIZE) {
+      const chunk = xmlIds.slice(i, i + CHUNK_SIZE);
+      const liveRows = db
+        .select({
+          channel_xml_id: programmesTable.channel_xml_id,
+          title: programmesTable.title,
+          sub_title: programmesTable.sub_title,
+          start_iso: programmesTable.start_iso,
+          stop_iso: programmesTable.stop_iso,
+          start_time: programmesTable.start_time,
+          stop_time: programmesTable.stop_time,
+        })
+        .from(programmesTable)
+        .where(
+          and(
+            eq(programmesTable.source_id, sid),
+            inArray(programmesTable.channel_xml_id, chunk),
+            isNotNull(programmesTable.start_iso),
+            isNotNull(programmesTable.stop_iso),
+            lte(programmesTable.start_iso, nowIso),
+            gt(programmesTable.stop_iso, nowIso),
+          ),
+        )
+        .orderBy(desc(programmesTable.start_iso))
+        .all();
+
+      for (const prog of liveRows) {
+        const key = `${sid}\0${prog.channel_xml_id}`;
+        if (!nowPlayingByKey.has(key)) {
+          nowPlayingByKey.set(key, {
+            title: prog.title,
+            sub_title: prog.sub_title,
+            start_iso: prog.start_iso,
+            stop_iso: prog.stop_iso,
+            start_time: prog.start_time,
+            stop_time: prog.stop_time,
+          });
+        }
+      }
+    }
+  }
+
+  return nowPlayingByKey;
+}
+
 export function hydratePresetChannels(presetId: string, userId?: string) {
   const rows = db
     .select()
@@ -244,20 +307,39 @@ export function hydratePresetChannels(presetId: string, userId?: string) {
     sourcesByChannelId.set(sr.preset_channel_id, list);
   }
 
-  return rows.map((row) => {
+  const resolvedRows = rows.map((row) => {
     const list = sourcesByChannelId.get(row.id) ?? [];
     const winner = list.find((s) => s.programme_count > 0) ?? null;
     if (winner) {
       winner.is_active_winner = true;
     }
     return {
-      ...row,
-      sources: list,
-      active_source_name: winner ? winner.source_name : list[0]?.source_name ?? null,
-      active_channel_xml_id: winner ? winner.channel_xml_id : list[0]?.channel_xml_id ?? null,
-      active_programme_count: winner ? winner.programme_count : 0,
+      row,
+      list,
+      winner,
     };
   });
+
+  const winnersBySource = new Map<string, Set<string>>();
+  for (const item of resolvedRows) {
+    if (!item.winner) continue;
+    const set = winnersBySource.get(item.winner.source_id) ?? new Set<string>();
+    set.add(item.winner.channel_xml_id);
+    winnersBySource.set(item.winner.source_id, set);
+  }
+
+  const nowPlayingByKey = lookupNowPlayingBySourceChannels(winnersBySource);
+
+  return resolvedRows.map(({ row, list, winner }) => ({
+    ...row,
+    sources: list,
+    active_source_name: winner ? winner.source_name : list[0]?.source_name ?? null,
+    active_channel_xml_id: winner ? winner.channel_xml_id : list[0]?.channel_xml_id ?? null,
+    active_programme_count: winner ? winner.programme_count : 0,
+    now_playing: winner
+      ? (nowPlayingByKey.get(`${winner.source_id}\0${winner.channel_xml_id}`) ?? null)
+      : null,
+  }));
 }
 
 export function normalizeSourceInputList(item: Record<string, unknown>): Array<{

@@ -1,13 +1,15 @@
 import { and, asc, eq, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '../../db';
 import { channels as channelsTable, sources as sourcesTable } from '../../schema';
-import { parseUuid } from '../../utils/epg';
+import { lookupNowPlayingBySourceChannels, parseUuid } from '../../utils/epg';
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireUserSession(event);
   const query = getQuery(event);
   const sourceId = query.sourceId ? parseUuid(query.sourceId) : null;
   const search = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
+  const includeNowPlaying =
+    query.includeNowPlaying === '1' || query.includeNowPlaying === 'true';
 
   const conditions: SQL[] = [eq(sourcesTable.user_id, user.id)];
   if (sourceId) {
@@ -39,5 +41,24 @@ export default defineEventHandler(async (event) => {
     .orderBy(sql`${channelsTable.display_name} COLLATE NOCASE ASC`, asc(sourcesTable.name))
     .all();
 
-  return { channels };
+  if (!includeNowPlaying || channels.length === 0) {
+    return { channels };
+  }
+
+  const channelsBySource = new Map<string, Set<string>>();
+  for (const ch of channels) {
+    if (ch.programme_count <= 0) continue;
+    const set = channelsBySource.get(ch.source_id) ?? new Set<string>();
+    set.add(ch.xml_id);
+    channelsBySource.set(ch.source_id, set);
+  }
+
+  const nowPlayingByKey = lookupNowPlayingBySourceChannels(channelsBySource);
+
+  return {
+    channels: channels.map((ch) => ({
+      ...ch,
+      now_playing: nowPlayingByKey.get(`${ch.source_id}\0${ch.xml_id}`) ?? null,
+    })),
+  };
 });

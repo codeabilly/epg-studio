@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Copy, Download, Layers, Plus, Trash2 } from 'lucide-vue-next';
+import { ArrowRight, Copy, Download, Layers, Plus, Radio, Trash2 } from 'lucide-vue-next';
 import type { CreatePresetSubmitPayload } from '~/components/CreatePresetModal.vue';
 import type { Preset } from '~/types/epg';
 import { formatTimestamp as formatUtcOrLocalTimestamp, useHydrated } from '~/utils/format';
@@ -16,6 +16,7 @@ const creatingPreset = ref(false);
 const createModalError = ref<string | null>(null);
 const duplicatingId = ref<string | null>(null);
 const deletingId = ref<string | null>(null);
+const nowPlayingPreset = ref<Preset | null>(null);
 const errorMsg = ref<string | null>(null);
 
 function formatTimestamp(iso: string): string {
@@ -179,6 +180,15 @@ async function handleDeletePreset(preset: Preset) {
               </td>
               <td class="py-3.5 px-5 text-right whitespace-nowrap">
                 <div class="inline-flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
+                    title="Preview what is currently playing"
+                    @click="nowPlayingPreset = preset"
+                  >
+                    <Radio class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Now Playing</span>
+                  </button>
                   <NuxtLink
                     :to="`/presets/${preset.slug}`"
                     class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded hover:bg-blue-700 transition-colors"
@@ -226,6 +236,12 @@ async function handleDeletePreset(preset: Preset) {
       :error="createModalError"
       @close="showCreateModal = false"
       @submit="handleCreatePreset"
+    />
+
+    <PresetNowPlayingModal
+      :open="nowPlayingPreset !== null"
+      :preset="nowPlayingPreset"
+      @close="nowPlayingPreset = null"
     />
   </div>
 </template>
