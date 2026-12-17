@@ -5,6 +5,7 @@ import type {
   PresetChannel,
   Programme,
   Source,
+  UpdatePresetXmlResult,
 } from '~/types/epg';
 
 const pendingSaves = new Set<Promise<unknown>>();
@@ -152,6 +153,21 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
         body: { name },
       });
       return data.preset;
+    },
+
+    async updatePresetFromXml(
+      id: string,
+      xmlContent: string,
+      options?: { dryRun?: boolean; removeMissing?: boolean },
+    ): Promise<UpdatePresetXmlResult> {
+      return request<UpdatePresetXmlResult>(`/api/presets/${id}/update-xml`, {
+        method: 'POST',
+        body: {
+          xmlContent,
+          dryRun: options?.dryRun === true,
+          removeMissing: options?.removeMissing === true,
+        },
+      });
     },
 
     async getPresetChannels(presetId: string): Promise<{ preset: Preset; channels: PresetChannel[] }> {

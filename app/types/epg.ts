@@ -85,3 +85,19 @@ export interface ExportPreview {
   totalLines: number;
   xmlPreview: string;
 }
+
+export interface UpdatePresetXmlResult {
+  dryRun: boolean;
+  matchedCount: number;
+  addedCount: number;
+  removedCount: number;
+  added: Array<{
+    output_channel_id: string;
+    output_display_name: string;
+  }>;
+  missing: Array<{
+    id: string;
+    output_channel_id: string;
+    output_display_name: string;
+  }>;
+}

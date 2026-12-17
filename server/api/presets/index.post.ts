@@ -12,9 +12,12 @@ import {
   deriveSourceName,
   generateUniquePresetSlug,
   parseUuid,
-  sanitizeIconUrl,
 } from '../../utils/epg';
-import { parseXmltvContent } from '../../xmltv';
+import {
+  extractXmltvChannels,
+  parseXmltvContent,
+  type ExtractedXmltvChannel,
+} from '../../xmltv';
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireUserSession(event);
@@ -76,11 +79,7 @@ export default defineEventHandler(async (event) => {
     sourceUrl: string;
   } | null = null;
 
-  let uploadedChannelList: Array<{
-    xml_id: string;
-    display_name: string;
-    icon_url: string | null;
-  }> | null = null;
+  let uploadedChannelList: ExtractedXmltvChannel[] | null = null;
 
   if (hasXmlUrl) {
     try {
@@ -99,36 +98,7 @@ export default defineEventHandler(async (event) => {
     }
   } else if (hasXmlContent) {
     try {
-      const parsed = parseXmltvContent(rawXmlContent);
-      const channelMap = new Map<
-        string,
-        { xml_id: string; display_name: string; icon_url: string | null }
-      >();
-
-      for (const ch of parsed.channels) {
-        if (!channelMap.has(ch.xml_id)) {
-          channelMap.set(ch.xml_id, {
-            xml_id: ch.xml_id,
-            display_name: ch.display_name || ch.xml_id,
-            icon_url: sanitizeIconUrl(ch.icon_url),
-          });
-        }
-      }
-      for (const prog of parsed.programmes) {
-        if (!channelMap.has(prog.channel_xml_id)) {
-          channelMap.set(prog.channel_xml_id, {
-            xml_id: prog.channel_xml_id,
-            display_name: prog.channel_xml_id,
-            icon_url: null,
-          });
-        }
-      }
-
-      uploadedChannelList = Array.from(channelMap.values());
-      if (uploadedChannelList.length === 0) {
-        setResponseStatus(event, 400);
-        return { error: 'No channels were found in the uploaded XML file.' };
-      }
+      uploadedChannelList = extractXmltvChannels(rawXmlContent);
     } catch (err) {
       setResponseStatus(event, 400);
       return {

@@ -229,6 +229,43 @@ export function parseXmltvContent(xmlText: string): {
   return { channels, programmes };
 }
 
+export interface ExtractedXmltvChannel {
+  xml_id: string;
+  display_name: string;
+  icon_url: string | null;
+}
+
+export function extractXmltvChannels(xmlText: string): ExtractedXmltvChannel[] {
+  const parsed = parseXmltvContent(xmlText);
+  const channelMap = new Map<string, ExtractedXmltvChannel>();
+
+  for (const ch of parsed.channels) {
+    const key = ch.xml_id.trim();
+    if (!key || channelMap.has(key)) continue;
+    channelMap.set(key, {
+      xml_id: key,
+      display_name: ch.display_name?.trim() || key,
+      icon_url: sanitizeSafeUrl(ch.icon_url),
+    });
+  }
+
+  for (const prog of parsed.programmes) {
+    const key = prog.channel_xml_id.trim();
+    if (!key || channelMap.has(key)) continue;
+    channelMap.set(key, {
+      xml_id: key,
+      display_name: key,
+      icon_url: null,
+    });
+  }
+
+  const list = Array.from(channelMap.values());
+  if (list.length === 0) {
+    throw new Error('No <channel> entries were found in the uploaded XML file.');
+  }
+  return list;
+}
+
 function escapeXml(value: string): string {
   // Strip XML 1.0 illegal control characters first
   const cleaned = value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');

@@ -12,10 +12,11 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  Upload,
   X,
 } from 'lucide-vue-next';
 import type { CreatePresetSubmitPayload } from '~/components/CreatePresetModal.vue';
-import type { Channel, Preset, PresetChannel } from '~/types/epg';
+import type { Channel, Preset, PresetChannel, UpdatePresetXmlResult } from '~/types/epg';
 import { formatNumber } from '~/utils/format';
 
 definePageMeta({ auth: true });
@@ -83,6 +84,7 @@ const notFound = ref(initialPresetData.value?.notFound ?? false);
 const showCreateModal = ref(false);
 const creatingPreset = ref(false);
 const createModalError = ref<string | null>(null);
+const showUpdateXmlModal = ref(false);
 
 const showAddChannelsModal = ref(false);
 const pickerSearch = ref('');
@@ -258,6 +260,29 @@ async function handleDuplicatePreset() {
   } finally {
     duplicatingPreset.value = false;
   }
+}
+
+async function handleXmlUpdated(result: UpdatePresetXmlResult) {
+  showUpdateXmlModal.value = false;
+  if (!activePreset.value) return;
+  await Promise.all([loadPresetDetails(activePreset.value.id), refreshPresets()]);
+
+  const parts: string[] = [];
+  if (result.addedCount > 0) {
+    parts.push(
+      `Added ${result.addedCount} new ${result.addedCount === 1 ? 'channel' : 'channels'} to the end of the list.`,
+    );
+  }
+  if (result.removedCount > 0) {
+    parts.push(
+      `Removed ${result.removedCount} missing ${result.removedCount === 1 ? 'channel' : 'channels'}.`,
+    );
+  } else if (result.missing.length > 0) {
+    parts.push(
+      `${result.missing.length} preset ${result.missing.length === 1 ? 'channel ID was' : 'channel IDs were'} missing from the XML (kept in preset).`,
+    );
+  }
+  feedbackMsg.value = parts.join(' ') || 'Preset channels checked against XML.';
 }
 
 async function handleRowUpdate(
@@ -581,6 +606,14 @@ async function confirmAddPickerChannels() {
       </div>
 
       <div v-if="activePreset" class="flex flex-wrap items-center gap-2 shrink-0">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors whitespace-nowrap shrink-0"
+          @click="showUpdateXmlModal = true"
+        >
+          <Upload class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+          <span>Update from XML</span>
+        </button>
         <button
           type="button"
           :disabled="sources.length === 0"
@@ -1009,6 +1042,15 @@ async function confirmAddPickerChannels() {
       :error="createModalError"
       @close="showCreateModal = false"
       @submit="handleCreatePreset"
+    />
+
+    <UpdatePresetXmlModal
+      v-if="activePreset"
+      :open="showUpdateXmlModal"
+      :preset-id="activePreset.id"
+      :preset-name="activePreset.name"
+      @close="showUpdateXmlModal = false"
+      @updated="handleXmlUpdated"
     />
 
     <!-- Add Channels Picker Modal -->
