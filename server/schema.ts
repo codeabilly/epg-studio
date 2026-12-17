@@ -88,6 +88,7 @@ export const sources = sqliteTable(
     user_id: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     url: text('url').notNull(),
+    programme_filter: text('programme_filter'),
     last_fetched_at: text('last_fetched_at'),
     status: text('status').$type<'ready' | 'fetching' | 'error'>().notNull().default('ready'),
     error_message: text('error_message'),

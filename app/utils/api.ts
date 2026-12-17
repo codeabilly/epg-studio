@@ -53,27 +53,84 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       return data.sources;
     },
 
-    async addSource(url: string, name?: string): Promise<Source> {
-      const data = await request<{ source: Source }>('/api/sources', {
-        method: 'POST',
-        body: { url, name },
-      });
-      return data.source;
+    async addSource(
+      url: string,
+      name?: string,
+      programmeFilter?: string,
+    ): Promise<Source & { excludedProgrammesCount?: number }> {
+      const data = await request<{ source: Source; excludedProgrammesCount?: number }>(
+        '/api/sources',
+        {
+          method: 'POST',
+          body: {
+            url,
+            name,
+            ...(programmeFilter ? { programmeFilter } : {}),
+          },
+        },
+      );
+      return {
+        ...data.source,
+        excludedProgrammesCount: data.excludedProgrammesCount,
+      };
     },
 
-    async importXml(name: string, xmlContent: string): Promise<Source> {
-      const data = await request<{ source: Source }>('/api/sources/import-xml', {
-        method: 'POST',
-        body: { name, xmlContent },
-      });
-      return data.source;
+    async importXml(
+      name: string,
+      xmlContent: string,
+      programmeFilter?: string,
+    ): Promise<Source & { excludedProgrammesCount?: number }> {
+      const data = await request<{ source: Source; excludedProgrammesCount?: number }>(
+        '/api/sources/import-xml',
+        {
+          method: 'POST',
+          body: {
+            name,
+            xmlContent,
+            ...(programmeFilter ? { programmeFilter } : {}),
+          },
+        },
+      );
+      return {
+        ...data.source,
+        excludedProgrammesCount: data.excludedProgrammesCount,
+      };
     },
 
-    async refreshSource(id: string): Promise<Source> {
-      const data = await request<{ source: Source }>(`/api/sources/${id}/refresh`, {
-        method: 'POST',
-      });
-      return data.source;
+    async refreshSource(
+      id: string,
+    ): Promise<Source & { excludedProgrammesCount?: number }> {
+      const data = await request<{ source: Source; excludedProgrammesCount?: number }>(
+        `/api/sources/${id}/refresh`,
+        {
+          method: 'POST',
+        },
+      );
+      return {
+        ...data.source,
+        excludedProgrammesCount: data.excludedProgrammesCount,
+      };
+    },
+
+    async updateSourceFilter(
+      id: string,
+      programmeFilter: string | null,
+      applyToExisting = true,
+    ): Promise<Source & { excludedProgrammesCount?: number }> {
+      const data = await request<{ source: Source; excludedProgrammesCount?: number }>(
+        `/api/sources/${id}`,
+        {
+          method: 'PATCH',
+          body: {
+            programmeFilter,
+            applyToExisting,
+          },
+        },
+      );
+      return {
+        ...data.source,
+        excludedProgrammesCount: data.excludedProgrammesCount,
+      };
     },
 
     async deleteSource(id: string): Promise<void> {

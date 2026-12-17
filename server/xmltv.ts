@@ -229,6 +229,31 @@ export function parseXmltvContent(xmlText: string): {
   return { channels, programmes };
 }
 
+export function filterProgrammesByExcludedText(
+  programmes: ParsedProgrammeInput[],
+  excludeText: string | null | undefined,
+): { filtered: ParsedProgrammeInput[]; excludedCount: number } {
+  const needle = typeof excludeText === 'string' ? excludeText.trim().toLowerCase() : '';
+  if (!needle) {
+    return { filtered: programmes, excludedCount: 0 };
+  }
+
+  const filtered: ParsedProgrammeInput[] = [];
+  let excludedCount = 0;
+
+  for (const prog of programmes) {
+    const inTitle = prog.title.toLowerCase().includes(needle);
+    const inDescription = prog.description ? prog.description.toLowerCase().includes(needle) : false;
+    if (inTitle || inDescription) {
+      excludedCount++;
+    } else {
+      filtered.push(prog);
+    }
+  }
+
+  return { filtered, excludedCount };
+}
+
 export interface ExtractedXmltvChannel {
   xml_id: string;
   display_name: string;

@@ -2,6 +2,7 @@ export interface Source {
   id: string;
   name: string;
   url: string;
+  programme_filter: string | null;
   last_fetched_at: string | null;
   status: 'ready' | 'fetching' | 'error';
   error_message: string | null;

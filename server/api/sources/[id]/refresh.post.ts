@@ -4,7 +4,7 @@ import { fetchEpgXmlFromUrl } from '../../../fetcher';
 import { buildSampleFeedA, buildSampleFeedB } from '../../../sampleData';
 import { sources as sourcesTable } from '../../../schema';
 import { parseUuid } from '../../../utils/epg';
-import { parseXmltvContent } from '../../../xmltv';
+import { filterProgrammesByExcludedText, parseXmltvContent } from '../../../xmltv';
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireUserSession(event);
@@ -45,14 +45,18 @@ export default defineEventHandler(async (event) => {
     }
 
     const { channels, programmes } = parseXmltvContent(xmlText);
-    replaceSourceData(sourceId, channels, programmes);
+    const { filtered, excludedCount } = filterProgrammesByExcludedText(
+      programmes,
+      existing.programme_filter,
+    );
+    replaceSourceData(sourceId, channels, filtered);
 
     const updated = db
       .select()
       .from(sourcesTable)
       .where(and(eq(sourcesTable.id, sourceId), eq(sourcesTable.user_id, user.id)))
       .get();
-    return { source: updated };
+    return { source: updated, excludedProgrammesCount: excludedCount };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Refresh failed.';
     db.update(sourcesTable)

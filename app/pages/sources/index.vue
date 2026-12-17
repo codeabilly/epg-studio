@@ -5,7 +5,9 @@ import {
   FileCode2,
   FolderSearch,
   Link2,
+  ListFilter,
   Loader2,
+  Pencil,
   RefreshCw,
   Trash2,
   Upload,
@@ -22,12 +24,14 @@ const isHydrated = useHydrated();
 
 const urlInput = ref('');
 const nameInput = ref('');
+const programmeFilterInput = ref('');
 const submitting = ref(false);
 const refreshingId = ref<string | null>(null);
 const deletingId = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const editingFilterSource = ref<Source | null>(null);
 
 function formatTimestamp(iso: string | null): string {
   return formatUtcOrLocalTimestamp(iso, isHydrated.value);
@@ -44,10 +48,20 @@ async function handleAddSource() {
 
   submitting.value = true;
   try {
-    const source = await api.addSource(trimmedUrl, nameInput.value.trim() || undefined);
+    const filterVal = programmeFilterInput.value.trim() || undefined;
+    const source = await api.addSource(
+      trimmedUrl,
+      nameInput.value.trim() || undefined,
+      filterVal,
+    );
     urlInput.value = '';
     nameInput.value = '';
-    successMsg.value = `Parsed "${source.name}" into SQLite (${source.channel_count} channels, ${source.programme_count} programmes).`;
+    programmeFilterInput.value = '';
+    const filteredNote =
+      (source.excludedProgrammesCount ?? 0) > 0
+        ? `; filtered out ${formatNumber(source.excludedProgrammesCount ?? 0)} programmes`
+        : '';
+    successMsg.value = `Parsed "${source.name}" into SQLite (${formatNumber(source.channel_count)} channels, ${formatNumber(source.programme_count)} programmes${filteredNote}).`;
     await refreshAll();
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to fetch and parse source.';
@@ -62,7 +76,11 @@ async function handleRefresh(source: Source) {
   refreshingId.value = source.id;
   try {
     const updated = await api.refreshSource(source.id);
-    successMsg.value = `Refreshed "${updated.name}" (${updated.channel_count} channels, ${updated.programme_count} programmes).`;
+    const filteredNote =
+      (updated.excludedProgrammesCount ?? 0) > 0
+        ? `; filtered out ${formatNumber(updated.excludedProgrammesCount ?? 0)} programmes`
+        : '';
+    successMsg.value = `Refreshed "${updated.name}" (${formatNumber(updated.channel_count)} channels, ${formatNumber(updated.programme_count)} programmes${filteredNote}).`;
     await refreshAll();
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to refresh source.';
@@ -103,8 +121,14 @@ async function handleFileSelected(event: Event) {
   try {
     const text = await file.text();
     const baseName = file.name.replace(/\.xml$/i, '') || 'Uploaded XMLTV';
-    const source = await api.importXml(baseName, text);
-    successMsg.value = `Imported "${source.name}" (${source.channel_count} channels, ${source.programme_count} programmes).`;
+    const filterVal = programmeFilterInput.value.trim() || undefined;
+    const source = await api.importXml(baseName, text, filterVal);
+    programmeFilterInput.value = '';
+    const filteredNote =
+      (source.excludedProgrammesCount ?? 0) > 0
+        ? `; filtered out ${formatNumber(source.excludedProgrammesCount ?? 0)} programmes`
+        : '';
+    successMsg.value = `Imported "${source.name}" (${formatNumber(source.channel_count)} channels, ${formatNumber(source.programme_count)} programmes${filteredNote}).`;
     await refreshAll();
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to parse uploaded XML file.';
@@ -112,6 +136,26 @@ async function handleFileSelected(event: Event) {
     submitting.value = false;
     input.value = '';
   }
+}
+
+function openEditFilterModal(source: Source) {
+  editingFilterSource.value = source;
+}
+
+async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: number }) {
+  editingFilterSource.value = null;
+  errorMsg.value = null;
+  const prunedCount = updated.excludedProgrammesCount ?? 0;
+  if (updated.programme_filter) {
+    const prunedNote =
+      prunedCount > 0
+        ? ` Removed ${formatNumber(prunedCount)} matching ${prunedCount === 1 ? 'programme' : 'programmes'}.`
+        : '';
+    successMsg.value = `Updated filter for "${updated.name}" to "${updated.programme_filter}".${prunedNote}`;
+  } else {
+    successMsg.value = `Cleared programme filter for "${updated.name}".`;
+  }
+  await refreshAll();
 }
 </script>
 
@@ -150,7 +194,7 @@ async function handleFileSelected(event: Event) {
       </div>
 
       <form class="grid grid-cols-1 md:grid-cols-12 gap-3" @submit.prevent="handleAddSource">
-        <div class="md:col-span-6">
+        <div class="md:col-span-7">
           <label for="epg-url" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
             Source XMLTV URL
           </label>
@@ -167,7 +211,7 @@ async function handleFileSelected(event: Event) {
           </div>
         </div>
 
-        <div class="md:col-span-4">
+        <div class="md:col-span-5">
           <label for="epg-name" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
             Source Label (Optional)
           </label>
@@ -180,7 +224,27 @@ async function handleFileSelected(event: Event) {
           />
         </div>
 
-        <div class="md:col-span-2 flex items-end">
+        <div class="md:col-span-10">
+          <label for="epg-programme-filter" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            Filter Out Programmes Containing (Optional)
+          </label>
+          <div class="relative">
+            <ListFilter class="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="epg-programme-filter"
+              v-model="programmeFilterInput"
+              type="text"
+              maxlength="200"
+              placeholder="e.g. Placeholder, Teleshopping, No EPG Information"
+              class="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+            />
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            Excludes any programme whose title or description contains this text (case-insensitive). Applies to URL fetch, local .xml upload, and source refreshes.
+          </p>
+        </div>
+
+        <div class="md:col-span-2 flex items-start md:pt-5">
           <button
             type="submit"
             :disabled="submitting"
@@ -261,8 +325,20 @@ async function handleFileSelected(event: Event) {
               :key="source.id"
               class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
             >
-              <td class="py-3 px-4 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                {{ source.name }}
+              <td class="py-3 px-4">
+                <div class="font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                  {{ source.name }}
+                </div>
+                <button
+                  v-if="source.programme_filter"
+                  type="button"
+                  class="mt-0.5 inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 truncate max-w-[220px]"
+                  :title="`Edit filter (currently excludes: ${source.programme_filter})`"
+                  @click="openEditFilterModal(source)"
+                >
+                  <span class="truncate">Excludes: "{{ source.programme_filter }}"</span>
+                  <Pencil class="w-3 h-3 shrink-0" />
+                </button>
               </td>
               <td class="py-3 px-4 max-w-[260px]">
                 <div
@@ -315,6 +391,15 @@ async function handleFileSelected(event: Event) {
                     <span>Explore</span>
                   </NuxtLink>
                   <button
+                    type="button"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
+                    title="Edit Filter Out Programmes Containing"
+                    @click="openEditFilterModal(source)"
+                  >
+                    <ListFilter class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                    <span>Edit Filter</span>
+                  </button>
+                  <button
                     v-if="!source.url.startsWith('manual://')"
                     type="button"
                     :disabled="refreshingId === source.id"
@@ -344,5 +429,12 @@ async function handleFileSelected(event: Event) {
         </table>
       </div>
     </section>
+
+    <EditSourceFilterModal
+      :open="Boolean(editingFilterSource)"
+      :source="editingFilterSource"
+      @close="editingFilterSource = null"
+      @saved="handleFilterSaved"
+    />
   </div>
 </template>
