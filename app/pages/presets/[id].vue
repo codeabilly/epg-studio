@@ -952,6 +952,13 @@ async function confirmAddPickerChannels() {
                     </div>
                   </div>
 
+                  <div
+                    v-if="row.sources.length === 0"
+                    class="text-xs text-slate-500 dark:text-slate-400"
+                  >
+                    No sources mapped yet.
+                  </div>
+
                   <div class="pt-0.5">
                     <button
                       type="button"
@@ -1296,7 +1303,11 @@ async function confirmAddPickerChannels() {
             v-if="modalFilteredChannels.length === 0"
             class="p-8 text-center text-sm text-slate-500 dark:text-slate-400"
           >
-            No channels match your filter.
+            {{
+              allSourceChannels.length === 0
+                ? 'No parsed source channels yet. Import an EPG source in Sources first.'
+                : 'No channels match your filter.'
+            }}
           </div>
           <label
             v-for="ch in modalFilteredChannels"

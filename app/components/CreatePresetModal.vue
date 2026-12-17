@@ -387,7 +387,7 @@ function handleSubmit() {
                 <span>Choose .xml File</span>
               </button>
               <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                Reads all <span class="font-mono">&lt;channel&gt;</span> names and XML IDs from your local XMLTV file.
+                Picks up channel names and XML IDs from your local <span class="font-mono">.xml</span> file without creating a new source.
               </p>
             </div>
             <div

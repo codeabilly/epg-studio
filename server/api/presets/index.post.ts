@@ -8,7 +8,12 @@ import {
   presets as presetsTable,
   sources as sourcesTable,
 } from '../../schema';
-import { deriveSourceName, generateUniquePresetSlug, parseUuid } from '../../utils/epg';
+import {
+  deriveSourceName,
+  generateUniquePresetSlug,
+  parseUuid,
+  sanitizeIconUrl,
+} from '../../utils/epg';
 import { parseXmltvContent } from '../../xmltv';
 
 export default defineEventHandler(async (event) => {
@@ -26,14 +31,16 @@ export default defineEventHandler(async (event) => {
 
   const rawXmlContent = typeof body?.xmlContent === 'string' ? body.xmlContent : '';
   const hasXmlContent = rawXmlContent.trim().length > 0;
-  const rawFileName = typeof body?.xmlFileName === 'string' ? body.xmlFileName.trim() : '';
 
   if (!name) {
     setResponseStatus(event, 400);
     return { error: 'Preset name is required.' };
   }
 
-  const modeCount = Number(hasSourceId) + Number(hasXmlUrl) + Number(body?.xmlContent !== undefined && body?.xmlContent !== null);
+  const modeCount =
+    Number(hasSourceId) +
+    Number(hasXmlUrl) +
+    Number(body?.xmlContent !== undefined && body?.xmlContent !== null);
   if (modeCount > 1) {
     setResponseStatus(event, 400);
     return { error: 'Specify only one XML input: sourceId, xmlUrl, or xmlContent.' };
@@ -62,18 +69,24 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  let parsedFromXml: {
+  let parsedFromUrl: {
     channels: ParsedChannelInput[];
     programmes: ParsedProgrammeInput[];
     sourceName: string;
     sourceUrl: string;
   } | null = null;
 
+  let uploadedChannelList: Array<{
+    xml_id: string;
+    display_name: string;
+    icon_url: string | null;
+  }> | null = null;
+
   if (hasXmlUrl) {
     try {
       const xmlText = await fetchEpgXmlFromUrl(rawXmlUrl);
       const parsed = parseXmltvContent(xmlText);
-      parsedFromXml = {
+      parsedFromUrl = {
         ...parsed,
         sourceName: deriveSourceName(rawXmlUrl),
         sourceUrl: rawXmlUrl,
@@ -87,12 +100,35 @@ export default defineEventHandler(async (event) => {
   } else if (hasXmlContent) {
     try {
       const parsed = parseXmltvContent(rawXmlContent);
-      const baseName = rawFileName.replace(/\.xml$/i, '').trim() || name;
-      parsedFromXml = {
-        ...parsed,
-        sourceName: baseName,
-        sourceUrl: 'manual://xml-import',
-      };
+      const channelMap = new Map<
+        string,
+        { xml_id: string; display_name: string; icon_url: string | null }
+      >();
+
+      for (const ch of parsed.channels) {
+        if (!channelMap.has(ch.xml_id)) {
+          channelMap.set(ch.xml_id, {
+            xml_id: ch.xml_id,
+            display_name: ch.display_name || ch.xml_id,
+            icon_url: sanitizeIconUrl(ch.icon_url),
+          });
+        }
+      }
+      for (const prog of parsed.programmes) {
+        if (!channelMap.has(prog.channel_xml_id)) {
+          channelMap.set(prog.channel_xml_id, {
+            xml_id: prog.channel_xml_id,
+            display_name: prog.channel_xml_id,
+            icon_url: null,
+          });
+        }
+      }
+
+      uploadedChannelList = Array.from(channelMap.values());
+      if (uploadedChannelList.length === 0) {
+        setResponseStatus(event, 400);
+        return { error: 'No channels were found in the uploaded XML file.' };
+      }
     } catch (err) {
       setResponseStatus(event, 400);
       return {
@@ -106,13 +142,13 @@ export default defineEventHandler(async (event) => {
   const preset = db.transaction((tx) => {
     let resolvedSourceId = sourceId;
 
-    if (parsedFromXml) {
+    if (parsedFromUrl) {
       const insertedSource = tx
         .insert(sourcesTable)
         .values({
           user_id: user.id,
-          name: parsedFromXml.sourceName,
-          url: parsedFromXml.sourceUrl,
+          name: parsedFromUrl.sourceName,
+          url: parsedFromUrl.sourceUrl,
           status: 'fetching',
           created_at: now,
         })
@@ -122,8 +158,8 @@ export default defineEventHandler(async (event) => {
       writeSourceDataInTx(
         tx,
         insertedSource.id,
-        parsedFromXml.channels,
-        parsedFromXml.programmes,
+        parsedFromUrl.channels,
+        parsedFromUrl.programmes,
       );
       resolvedSourceId = insertedSource.id;
     }
@@ -142,6 +178,32 @@ export default defineEventHandler(async (event) => {
       .returning()
       .get();
 
+    const CHANNEL_CHUNK_SIZE = 100;
+
+    if (uploadedChannelList) {
+      for (let i = 0; i < uploadedChannelList.length; i += CHANNEL_CHUNK_SIZE) {
+        const chunk = uploadedChannelList.slice(i, i + CHANNEL_CHUNK_SIZE);
+        tx.insert(presetChannels)
+          .values(
+            chunk.map((ch, idx) => ({
+              preset_id: created.id,
+              output_channel_id: ch.xml_id,
+              output_display_name: ch.display_name || ch.xml_id,
+              output_icon_url: ch.icon_url,
+              is_selected: 1,
+              sort_order: i + idx + 1,
+            })),
+          )
+          .run();
+      }
+
+      return {
+        ...created,
+        total_channels: uploadedChannelList.length,
+        selected_channels: uploadedChannelList.length,
+      };
+    }
+
     if (!resolvedSourceId) {
       return { ...created, total_channels: 0, selected_channels: 0 };
     }
@@ -153,7 +215,6 @@ export default defineEventHandler(async (event) => {
       .orderBy(sql`rowid ASC`)
       .all();
 
-    const CHANNEL_CHUNK_SIZE = 100;
     const SOURCE_CHUNK_SIZE = 150;
     const sourceBindings: Array<{
       preset_channel_id: string;
