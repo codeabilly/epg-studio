@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../../../db';
 import { user as userTable } from '../../../schema';
 import {
-  buildExportForPreset,
+  buildExportForFeed,
   parseEpgFeedFilename,
   parseQueryChannelIds,
   slugifyFilename,
@@ -41,8 +41,8 @@ export default defineEventHandler((event) => {
   try {
     const query = getQuery(event);
     const ids = parseQueryChannelIds(query.channelIds);
-    const { preset, xml } = buildExportForPreset(parsed.slug, ids, owner.id, true);
-    const baseFilename = preset.slug || slugifyFilename(preset.name);
+    const { entity, xml } = buildExportForFeed(parsed.slug, ids, owner.id, true);
+    const baseFilename = entity.slug || slugifyFilename(entity.name);
 
     setHeader(event, 'X-Content-Type-Options', 'nosniff');
 

@@ -3,6 +3,7 @@ import {
   Database,
   Download,
   FileOutput,
+  FolderKanban,
   FolderSearch,
   Layers,
   LogOut,
@@ -20,6 +21,7 @@ const { user, loggedIn, signOut } = useUserSession();
 const {
   sources,
   presets,
+  projects,
   workspaceUserId,
   totalChannels,
   totalProgrammes,
@@ -80,6 +82,7 @@ const currentSection = computed(() => {
   const path = route.path;
   if (path.startsWith('/explorer')) return 'explorer';
   if (path.startsWith('/presets')) return 'presets';
+  if (path.startsWith('/projects')) return 'projects';
   if (path.startsWith('/export')) return 'export';
   return 'sources';
 });
@@ -92,35 +95,49 @@ const sectionLabel = computed(() => {
       return 'Channel Explorer';
     case 'presets':
       return 'Channel Presets';
+    case 'projects':
+      return 'Projects';
     case 'export':
       return 'Export XML & GZ';
   }
 });
 
-const activeRoutePresetSlug = computed<string | null>(() => {
+const activeRouteSlug = computed<string | null>(() => {
   const raw = route.params.id;
   if (typeof raw !== 'string' || !raw.trim()) return null;
-  const trimmed = raw.trim();
-  const matched = presets.value.find((p) => p.id === trimmed || p.slug === trimmed);
-  return matched?.slug ?? trimmed;
+  return raw.trim();
+});
+
+const activeRouteProject = computed(() => {
+  const slugOrId = activeRouteSlug.value;
+  if (!slugOrId) return null;
+  return projects.value.find((p) => p.id === slugOrId || p.slug === slugOrId) ?? null;
 });
 
 const activeExportPath = computed(() => {
-  if (activeRoutePresetSlug.value && currentSection.value === 'presets') {
-    return `/export/${activeRoutePresetSlug.value}`;
+  if (currentSection.value === 'projects' && activeRouteSlug.value) {
+    const slug = activeRouteProject.value?.slug ?? activeRouteSlug.value;
+    return `/export/${slug}`;
   }
-  const firstPreset = presets.value[0];
-  if (firstPreset) {
-    return `/export/${firstPreset.slug}`;
+  const firstProject = projects.value[0];
+  if (firstProject) {
+    return `/export/${firstProject.slug}`;
   }
   return '/export';
 });
 
-const activePresetsPath = computed(() => {
-  if (activeRoutePresetSlug.value && currentSection.value === 'export') {
-    return `/presets/${activeRoutePresetSlug.value}`;
+const activeConfigurePath = computed(() => {
+  if (currentSection.value === 'export' && activeRouteProject.value) {
+    return `/projects/${activeRouteProject.value.slug}`;
   }
-  return '/presets';
+  return '/projects';
+});
+
+const activeConfigureLabel = computed(() => {
+  if (currentSection.value === 'export' && activeRouteProject.value) {
+    return 'Edit Project';
+  }
+  return 'Edit Projects';
 });
 </script>
 
@@ -207,6 +224,24 @@ const activePresetsPath = computed(() => {
           </span>
           <span class="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">{{
             presets.length
+          }}</span>
+        </NuxtLink>
+
+        <NuxtLink
+          to="/projects"
+          class="w-full flex items-center justify-between px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap"
+          :class="
+            currentSection === 'projects'
+              ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+          "
+        >
+          <span class="flex items-center gap-2.5">
+            <FolderKanban class="w-4 h-4 text-slate-500 dark:text-slate-400" />
+            <span>Projects</span>
+          </span>
+          <span class="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">{{
+            projects.length
           }}</span>
         </NuxtLink>
 
@@ -334,11 +369,12 @@ const activePresetsPath = computed(() => {
           </NuxtLink>
           <NuxtLink
             v-else
-            :to="activePresetsPath"
+            :to="activeConfigurePath"
             class="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
           >
-            <Layers class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-            <span>Edit Presets</span>
+            <FolderKanban v-if="activeConfigureLabel.includes('Project')" class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <Layers v-else class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <span>{{ activeConfigureLabel }}</span>
           </NuxtLink>
         </div>
       </header>

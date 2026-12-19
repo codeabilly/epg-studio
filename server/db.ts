@@ -21,6 +21,9 @@ export type {
   PresetChannelSourceRow,
   PresetRow,
   ProgrammeRow,
+  ProjectChannelPresetRow,
+  ProjectChannelRow,
+  ProjectRow,
   SourceRow,
 } from './schema';
 

@@ -9,7 +9,7 @@ import {
   FileCode2,
   SlidersHorizontal,
 } from 'lucide-vue-next';
-import type { ExportPreview, Preset } from '~/types/epg';
+import type { ExportPreview, Project } from '~/types/epg';
 import { formatNumber } from '~/utils/format';
 
 definePageMeta({ auth: true });
@@ -17,20 +17,38 @@ definePageMeta({ auth: true });
 const api = useApi();
 const route = useRoute();
 const { user } = useUserSession();
-const { presets } = useWorkspaceData();
+const { projects } = useWorkspaceData();
 
-const presetId = computed(() => {
+const targetId = computed(() => {
   const raw = route.params.id;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 });
 
+async function fetchProjectExport(id: string): Promise<{
+  project: Project;
+  totalChannelCount: number;
+  selectedChannelCount: number;
+  preview: ExportPreview;
+}> {
+  const [detail, nextPreview] = await Promise.all([
+    api.getProjectChannels(id),
+    api.getProjectExportPreview(id),
+  ]);
+  return {
+    project: detail.project,
+    totalChannelCount: detail.channels.length,
+    selectedChannelCount: detail.channels.filter((c) => c.is_selected === 1).length,
+    preview: nextPreview,
+  };
+}
+
 const { data: initialExportData } = await useAsyncData(
-  () => `export-preset-${presetId.value ?? 'missing'}`,
+  () => `export-target-${targetId.value ?? 'missing'}`,
   async () => {
-    const id = presetId.value;
+    const id = targetId.value;
     if (!id) {
       return {
-        preset: null as Preset | null,
+        project: null as Project | null,
         totalChannelCount: 0,
         selectedChannelCount: 0,
         preview: null as ExportPreview | null,
@@ -39,20 +57,17 @@ const { data: initialExportData } = await useAsyncData(
     }
     try {
       await api.waitForPendingSaves();
-      const [detail, nextPreview] = await Promise.all([
-        api.getPresetChannels(id),
-        api.getExportPreview(id),
-      ]);
+      const result = await fetchProjectExport(id);
       return {
-        preset: detail.preset,
-        totalChannelCount: detail.channels.length,
-        selectedChannelCount: detail.channels.filter((c) => c.is_selected === 1).length,
-        preview: nextPreview,
+        project: result.project,
+        totalChannelCount: result.totalChannelCount,
+        selectedChannelCount: result.selectedChannelCount,
+        preview: result.preview,
         notFound: false,
       };
     } catch {
       return {
-        preset: null as Preset | null,
+        project: null as Project | null,
         totalChannelCount: 0,
         selectedChannelCount: 0,
         preview: null as ExportPreview | null,
@@ -61,13 +76,13 @@ const { data: initialExportData } = await useAsyncData(
     }
   },
   {
-    watch: [presetId],
+    watch: [targetId],
     getCachedData: (key, nuxtApp) =>
       nuxtApp.isHydrating ? nuxtApp.payload.data[key] : undefined,
   },
 );
 
-const activePreset = ref<Preset | null>(initialExportData.value?.preset ?? null);
+const activeProject = ref<Project | null>(initialExportData.value?.project ?? null);
 const totalChannelCount = ref(initialExportData.value?.totalChannelCount ?? 0);
 const selectedChannelCount = ref(initialExportData.value?.selectedChannelCount ?? 0);
 const preview = ref<ExportPreview | null>(initialExportData.value?.preview ?? null);
@@ -76,30 +91,36 @@ const notFound = ref(initialExportData.value?.notFound ?? false);
 const copiedType = ref<'xml' | 'gz' | null>(null);
 
 useHead(() => ({
-  title: activePreset.value
-    ? `Export ${activePreset.value.name} — EPG Studio`
+  title: activeProject.value
+    ? `Export ${activeProject.value.name} — EPG Studio`
     : 'Export XML & GZ — EPG Studio',
 }));
 
-const presetSlugOrId = computed(() => activePreset.value?.slug ?? presetId.value);
+const projectSlugOrId = computed(() => activeProject.value?.slug ?? targetId.value);
 const ownerUsername = computed(() => user.value?.username?.trim().toLowerCase() ?? null);
 
-const xmlInlineUrl = computed(() => {
-  if (!presetSlugOrId.value) return '#';
-  return ownerUsername.value
-    ? `/epg/${ownerUsername.value}/${presetSlugOrId.value}.xml`
-    : `/epg/${presetSlugOrId.value}.xml`;
+const configureUrl = computed(() => {
+  if (!activeProject.value) return '/projects';
+  return `/projects/${activeProject.value.slug}`;
 });
 
-const xmlDownloadUrl = computed(() =>
-  presetSlugOrId.value ? `/api/presets/${presetSlugOrId.value}/export.xml` : '#',
-);
+const xmlInlineUrl = computed(() => {
+  if (!projectSlugOrId.value) return '#';
+  return ownerUsername.value
+    ? `/epg/${ownerUsername.value}/${projectSlugOrId.value}.xml`
+    : `/epg/${projectSlugOrId.value}.xml`;
+});
+
+const xmlDownloadUrl = computed(() => {
+  if (!projectSlugOrId.value) return '#';
+  return `/api/projects/${projectSlugOrId.value}/export.xml`;
+});
 
 const xmlGzDownloadUrl = computed(() => {
-  if (!presetSlugOrId.value) return '#';
+  if (!projectSlugOrId.value) return '#';
   return ownerUsername.value
-    ? `/epg/${ownerUsername.value}/${presetSlugOrId.value}.xml.gz`
-    : `/epg/${presetSlugOrId.value}.xml.gz`;
+    ? `/epg/${ownerUsername.value}/${projectSlugOrId.value}.xml.gz`
+    : `/epg/${projectSlugOrId.value}.xml.gz`;
 });
 
 const hasExportableChannels = computed(() => selectedChannelCount.value > 0);
@@ -108,39 +129,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-async function loadExportState() {
-  if (!presetId.value) {
-    notFound.value = true;
-    activePreset.value = null;
-    totalChannelCount.value = 0;
-    selectedChannelCount.value = 0;
-    preview.value = null;
-    return;
-  }
-
-  loading.value = true;
-  notFound.value = false;
-  try {
-    await api.waitForPendingSaves();
-    const [detail, nextPreview] = await Promise.all([
-      api.getPresetChannels(presetId.value),
-      api.getExportPreview(presetId.value),
-    ]);
-    activePreset.value = detail.preset;
-    totalChannelCount.value = detail.channels.length;
-    selectedChannelCount.value = detail.channels.filter((c) => c.is_selected === 1).length;
-    preview.value = nextPreview;
-  } catch {
-    notFound.value = true;
-    activePreset.value = null;
-    totalChannelCount.value = 0;
-    selectedChannelCount.value = 0;
-    preview.value = null;
-  } finally {
-    loading.value = false;
-  }
 }
 
 async function copyFeedUrl(type: 'xml' | 'gz') {
@@ -154,7 +142,7 @@ async function copyFeedUrl(type: 'xml' | 'gz') {
   }, 1800);
 }
 
-function handleSwitchPreset(event: Event) {
+function handleSwitchProject(event: Event) {
   const nextId = (event.target as HTMLSelectElement).value.trim();
   if (nextId) {
     navigateTo(`/export/${nextId}`);
@@ -163,7 +151,7 @@ function handleSwitchPreset(event: Event) {
 
 watch(initialExportData, (next) => {
   if (!next) return;
-  activePreset.value = next.preset;
+  activeProject.value = next.project;
   totalChannelCount.value = next.totalChannelCount;
   selectedChannelCount.value = next.selectedChannelCount;
   preview.value = next.preview;
@@ -173,7 +161,7 @@ watch(initialExportData, (next) => {
 
 <template>
   <div class="space-y-5">
-    <!-- Top Preset Selector & Download Actions -->
+    <!-- Top Project Selector & Download Actions -->
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
       <div class="flex flex-wrap items-center gap-3">
         <NuxtLink
@@ -184,25 +172,27 @@ watch(initialExportData, (next) => {
           <span>All Exports</span>
         </NuxtLink>
 
-        <label for="export-preset-select" class="text-xs font-semibold text-slate-700 dark:text-slate-300">
-          Source Preset
+        <label for="export-target-select" class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+          Project
         </label>
         <select
-          id="export-preset-select"
-          :value="activePreset?.slug ?? presetId ?? ''"
+          id="export-target-select"
+          :value="activeProject?.slug ?? targetId ?? ''"
           class="px-3 py-2 text-sm font-medium bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 min-w-[240px] focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
-          @change="handleSwitchPreset"
+          @change="handleSwitchProject"
         >
-          <option v-if="presets.length === 0" value="">No presets available</option>
-          <option v-for="p in presets" :key="p.id" :value="p.slug">
+          <option v-if="projects.length === 0" value="">
+            No projects available
+          </option>
+          <option v-for="p in projects" :key="p.id" :value="p.slug">
             {{ p.name }} ({{ p.selected_channels }}/{{ p.total_channels }} marked)
           </option>
         </select>
       </div>
 
-      <div v-if="activePreset" class="flex flex-wrap items-center gap-2.5 shrink-0">
+      <div v-if="activeProject" class="flex flex-wrap items-center gap-2.5 shrink-0">
         <NuxtLink
-          :to="`/presets/${activePreset.slug}`"
+          :to="configureUrl"
           class="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors whitespace-nowrap shrink-0"
         >
           <SlidersHorizontal class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
@@ -248,28 +238,34 @@ watch(initialExportData, (next) => {
       class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-6 py-12 text-center"
     >
       <FileArchive class="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
-      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Preset not found</h3>
+      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Project not found</h3>
       <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
-        The requested preset ID does not exist in SQLite.
+        Only projects can be exported here, and the requested project was not found.
       </p>
       <NuxtLink
-        to="/presets"
+        to="/projects"
         class="mt-4 inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
       >
-        View All Presets
+        View All Projects
       </NuxtLink>
     </div>
 
-    <template v-else-if="activePreset">
+    <template v-else-if="activeProject">
       <!-- Summary Strip -->
       <section
         v-if="preview"
         class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800"
       >
         <div class="p-4">
-          <div class="text-xs text-slate-500 dark:text-slate-400">Channels Marked for Export</div>
+          <div class="text-xs text-slate-500 dark:text-slate-400">Channels Exported</div>
           <div class="text-xl font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-1">
             {{ preview.channelCount }} / {{ totalChannelCount }}
+          </div>
+          <div
+            v-if="preview.channelCount < selectedChannelCount"
+            class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5"
+          >
+            {{ selectedChannelCount - preview.channelCount }} marked skipped (no future programmes)
           </div>
         </div>
         <div class="p-4">
@@ -302,15 +298,15 @@ watch(initialExportData, (next) => {
           No channels marked for export
         </h3>
         <p class="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
-          Mark one or more channels for export on the preset page to include them in the generated
-          XMLTV and Gzip feeds.
+          Mark one or more channels for export to include them in the generated XMLTV and Gzip
+          feeds.
         </p>
         <NuxtLink
-          :to="`/presets/${activePreset.slug}`"
+          :to="configureUrl"
           class="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
         >
           <SlidersHorizontal class="w-3.5 h-3.5" />
-          <span>Configure Preset Channels</span>
+          <span>Configure Channels</span>
         </NuxtLink>
       </div>
 

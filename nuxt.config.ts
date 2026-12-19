@@ -20,6 +20,8 @@ export default defineNuxtConfig({
     '/explorer/**': { auth: 'user' },
     '/presets': { auth: 'user' },
     '/presets/**': { auth: 'user' },
+    '/projects': { auth: 'user' },
+    '/projects/**': { auth: 'user' },
     '/export': { auth: 'user' },
     '/export/**': { auth: 'user' },
     '/login': { auth: { only: 'guest', redirectTo: '/sources' } },

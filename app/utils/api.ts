@@ -3,8 +3,11 @@ import type {
   ExportPreview,
   Preset,
   PresetChannel,
+  PresetChannelOption,
   Programme,
   ProgrammeFilterMatchMode,
+  Project,
+  ProjectChannel,
   Source,
   UpdatePresetXmlResult,
 } from '~/types/epg';
@@ -324,6 +327,141 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       );
     },
 
+    async getAllPresetChannels(presetId?: string | null, query?: string): Promise<PresetChannelOption[]> {
+      const params = new URLSearchParams();
+      if (presetId) params.set('presetId', presetId);
+      if (query) params.set('q', query);
+      const qs = params.toString();
+      const data = await request<{ channels: PresetChannelOption[] }>(
+        `/api/preset-channels${qs ? `?${qs}` : ''}`,
+      );
+      return data.channels;
+    },
+
+    // Projects
+    async getProjects(): Promise<Project[]> {
+      const data = await request<{ projects: Project[] }>('/api/projects');
+      return data.projects;
+    },
+
+    async createProject(payload: {
+      name: string;
+      description?: string;
+      presetId?: string | null;
+      presetIds?: string[];
+      xmlContent?: string;
+    }): Promise<Project> {
+      const data = await request<{ project: Project }>('/api/projects', {
+        method: 'POST',
+        body: {
+          name: payload.name,
+          description: payload.description,
+          ...(payload.presetId ? { presetId: payload.presetId } : {}),
+          ...(payload.presetIds && payload.presetIds.length > 0 ? { presetIds: payload.presetIds } : {}),
+          ...(payload.xmlContent !== undefined ? { xmlContent: payload.xmlContent } : {}),
+        },
+      });
+      return data.project;
+    },
+
+    async updateProject(id: string, payload: { name?: string; description?: string }): Promise<Project> {
+      const data = await request<{ project: Project }>(`/api/projects/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      return data.project;
+    },
+
+    async deleteProject(id: string): Promise<void> {
+      await request(`/api/projects/${id}`, { method: 'DELETE' });
+    },
+
+    async duplicateProject(id: string, name?: string): Promise<Project> {
+      const data = await request<{ project: Project }>(`/api/projects/${id}/duplicate`, {
+        method: 'POST',
+        body: { name },
+      });
+      return data.project;
+    },
+
+    async updateProjectFromXml(
+      id: string,
+      xmlContent: string,
+      options?: { dryRun?: boolean; removeMissing?: boolean },
+    ): Promise<UpdatePresetXmlResult> {
+      return request<UpdatePresetXmlResult>(`/api/projects/${id}/update-xml`, {
+        method: 'POST',
+        body: {
+          xmlContent,
+          dryRun: options?.dryRun === true,
+          removeMissing: options?.removeMissing === true,
+        },
+      });
+    },
+
+    async getProjectChannels(projectId: string): Promise<{ project: Project; channels: ProjectChannel[] }> {
+      return request(`/api/projects/${projectId}/channels`);
+    },
+
+    async addProjectChannels(
+      projectId: string,
+      items: Array<{
+        output_channel_id: string;
+        output_display_name: string;
+        output_icon_url?: string | null;
+        preset_channel_ids: string[];
+        is_selected?: boolean;
+      }>,
+    ): Promise<{ added: number }> {
+      return trackSave(
+        request(`/api/projects/${projectId}/channels`, {
+          method: 'POST',
+          body: { items },
+        }),
+      );
+    },
+
+    async updateProjectChannel(
+      projectId: string,
+      channelRowId: string,
+      patch: Partial<{
+        output_channel_id: string;
+        output_display_name: string;
+        output_icon_url: string | null;
+        preset_channel_ids: string[];
+        is_selected: boolean;
+        sort_order: number;
+      }>,
+    ): Promise<void> {
+      await trackSave(
+        request(`/api/projects/${projectId}/channels/${channelRowId}`, {
+          method: 'PATCH',
+          body: patch,
+        }),
+      );
+    },
+
+    async bulkSelectProjectChannels(
+      projectId: string,
+      isSelected: boolean,
+      ids?: string[],
+    ): Promise<void> {
+      await trackSave(
+        request(`/api/projects/${projectId}/channels/select`, {
+          method: 'POST',
+          body: { is_selected: isSelected, ids },
+        }),
+      );
+    },
+
+    async removeProjectChannel(projectId: string, channelRowId: string): Promise<void> {
+      await trackSave(
+        request(`/api/projects/${projectId}/channels/${channelRowId}`, {
+          method: 'DELETE',
+        }),
+      );
+    },
+
     // Export
     async getExportPreview(presetId: string, channelIds?: string[]): Promise<ExportPreview> {
       const params = new URLSearchParams();
@@ -332,6 +470,15 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       }
       const qs = params.toString();
       return request(`/api/presets/${presetId}/preview${qs ? `?${qs}` : ''}`);
+    },
+
+    async getProjectExportPreview(projectId: string, channelIds?: string[]): Promise<ExportPreview> {
+      const params = new URLSearchParams();
+      if (channelIds && channelIds.length > 0) {
+        params.set('channelIds', channelIds.join(','));
+      }
+      const qs = params.toString();
+      return request(`/api/projects/${projectId}/preview${qs ? `?${qs}` : ''}`);
     },
   };
 }

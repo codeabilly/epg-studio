@@ -5,7 +5,6 @@ import {
   ArrowUp,
   CheckSquare,
   Copy,
-  Download,
   Layers,
   Plus,
   Search,
@@ -610,13 +609,6 @@ async function confirmAddPickerChannels() {
           <Plus class="w-3.5 h-3.5" />
           <span>Add Channels</span>
         </button>
-        <NuxtLink
-          :to="`/export/${activePreset.slug}`"
-          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Download class="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
-          <span>Export XML / GZ</span>
-        </NuxtLink>
       </div>
     </section>
 
@@ -1358,26 +1350,40 @@ async function confirmAddPickerChannels() {
                   </div>
                 </div>
 
-                <div class="pl-6 flex items-center gap-2 min-w-0">
+                <div class="pl-6 space-y-0.5 min-w-0">
                   <template v-if="getModalSelectedChannel(item)?.now_playing">
-                    <span
-                      class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
-                      aria-hidden="true"
-                    ></span>
-                    <span class="text-slate-800 dark:text-slate-200 font-medium truncate">
-                      {{ getModalSelectedChannel(item)!.now_playing!.title }}
-                    </span>
-                    <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                      {{
-                        formatProgrammeTimeRange(
-                          getModalSelectedChannel(item)!.now_playing!.start_iso,
-                          getModalSelectedChannel(item)!.now_playing!.stop_iso,
-                          getModalSelectedChannel(item)!.now_playing!.start_time,
-                          getModalSelectedChannel(item)!.now_playing!.stop_time,
-                          isHydrated,
-                        )
-                      }}
-                    </span>
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span
+                        class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                        aria-hidden="true"
+                      ></span>
+                      <span class="text-slate-800 dark:text-slate-200 font-medium truncate">
+                        {{ getModalSelectedChannel(item)!.now_playing!.title }}
+                      </span>
+                      <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                        {{
+                          formatProgrammeTimeRange(
+                            getModalSelectedChannel(item)!.now_playing!.start_iso,
+                            getModalSelectedChannel(item)!.now_playing!.stop_iso,
+                            getModalSelectedChannel(item)!.now_playing!.start_time,
+                            getModalSelectedChannel(item)!.now_playing!.stop_time,
+                            isHydrated,
+                          )
+                        }}
+                      </span>
+                    </div>
+                    <p
+                      v-if="getModalSelectedChannel(item)!.now_playing!.sub_title"
+                      class="pl-3.5 text-[11px] text-slate-600 dark:text-slate-300 truncate"
+                    >
+                      {{ getModalSelectedChannel(item)!.now_playing!.sub_title }}
+                    </p>
+                    <p
+                      v-if="getModalSelectedChannel(item)!.now_playing!.description"
+                      class="pl-3.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2"
+                    >
+                      {{ getModalSelectedChannel(item)!.now_playing!.description }}
+                    </p>
                   </template>
                   <span v-else class="text-[11px] text-slate-400 dark:text-slate-500">
                     {{

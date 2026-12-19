@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Copy, Download, Layers, Plus, Radio, Trash2 } from 'lucide-vue-next';
+import { ArrowRight, Copy, Layers, Plus, Radio, Trash2 } from 'lucide-vue-next';
 import type { CreatePresetSubmitPayload } from '~/components/CreatePresetModal.vue';
 import type { Preset } from '~/types/epg';
 import { formatTimestamp as formatUtcOrLocalTimestamp, useHydrated } from '~/utils/format';
@@ -81,8 +81,8 @@ async function handleDeletePreset(preset: Preset) {
       <div>
         <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">Channel Presets</h2>
         <p class="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-          Organize output channel lineups and ordered source fallbacks. Open any preset to edit its
-          mappings or jump directly to export.
+          Prepare reusable channel groups (such as UK Movies, UK Documentaries, or FR Movies) with
+          ordered source fallbacks, then invoke them across Projects under custom channel IDs.
         </p>
       </div>
 
@@ -109,10 +109,10 @@ async function handleDeletePreset(preset: Preset) {
       class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-6 py-12 text-center"
     >
       <Layers class="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
-      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Create a channel-based preset</h3>
+      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Create a reusable channel preset</h3>
       <p class="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
-        Presets let you build an ordered fallback list of channels from different sources for every
-        output channel. The first source with programmes available is used in the generated file.
+        Define ordered fallback sources for a group of channels once (e.g. UK Movies or FR Movies),
+        then combine and remap them in one or more Projects.
       </p>
       <div class="mt-4 flex items-center justify-center gap-3">
         <button
@@ -195,13 +195,6 @@ async function handleDeletePreset(preset: Preset) {
                   >
                     <span>Configure</span>
                     <ArrowRight class="w-3.5 h-3.5" />
-                  </NuxtLink>
-                  <NuxtLink
-                    :to="`/export/${preset.slug}`"
-                    class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
-                  >
-                    <Download class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                    <span>Export</span>
                   </NuxtLink>
                   <button
                     type="button"

@@ -1,6 +1,6 @@
 import zlib from 'zlib';
 import {
-  buildExportForPreset,
+  buildExportForFeed,
   parseEpgFeedFilename,
   parseQueryChannelIds,
   slugifyFilename,
@@ -17,8 +17,8 @@ export default defineEventHandler(async (event) => {
   try {
     const query = getQuery(event);
     const ids = parseQueryChannelIds(query.channelIds);
-    const { preset, xml } = buildExportForPreset(parsed.slug, ids, user.id);
-    const baseFilename = preset.slug || slugifyFilename(preset.name);
+    const { entity, xml } = buildExportForFeed(parsed.slug, ids, user.id);
+    const baseFilename = entity.slug || slugifyFilename(entity.name);
 
     setHeader(event, 'X-Content-Type-Options', 'nosniff');
 

@@ -206,6 +206,58 @@ export const presetChannelSources = sqliteTable(
   ],
 );
 
+export const projectChannels = sqliteTable(
+  'project_channels',
+  {
+    id: uuidPrimaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    output_channel_id: text('output_channel_id').notNull(),
+    output_display_name: text('output_display_name').notNull(),
+    output_icon_url: text('output_icon_url'),
+    is_selected: integer('is_selected').notNull().default(1),
+    sort_order: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    index('idx_project_channels_project').on(table.project_id, table.sort_order, table.id),
+  ],
+);
+
+export const projectChannelPresets = sqliteTable(
+  'project_channel_presets',
+  {
+    id: uuidPrimaryKey(),
+    project_channel_id: text('project_channel_id')
+      .notNull()
+      .references(() => projectChannels.id, { onDelete: 'cascade' }),
+    preset_channel_id: text('preset_channel_id')
+      .notNull()
+      .references(() => presetChannels.id, { onDelete: 'cascade' }),
+    priority: integer('priority').notNull().default(0),
+  },
+  (table) => [
+    index('idx_pcp_project_channel').on(table.project_channel_id, table.priority, table.id),
+  ],
+);
+
+export const projects = sqliteTable(
+  'projects',
+  {
+    id: uuidPrimaryKey(),
+    user_id: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    slug: text('slug').notNull(),
+    description: text('description'),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('idx_projects_slug_unique').on(table.slug),
+    index('idx_projects_user').on(table.user_id, table.updated_at),
+  ],
+);
+
 export type UserRow = typeof user.$inferSelect;
 export type SourceRow = typeof sources.$inferSelect;
 export type ChannelRow = typeof channels.$inferSelect;
@@ -213,3 +265,6 @@ export type ProgrammeRow = typeof programmes.$inferSelect;
 export type PresetRow = typeof presets.$inferSelect;
 export type PresetChannelRow = typeof presetChannels.$inferSelect;
 export type PresetChannelSourceRow = typeof presetChannelSources.$inferSelect;
+export type ProjectRow = typeof projects.$inferSelect;
+export type ProjectChannelRow = typeof projectChannels.$inferSelect;
+export type ProjectChannelPresetRow = typeof projectChannelPresets.$inferSelect;

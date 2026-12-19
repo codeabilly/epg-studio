@@ -4,7 +4,7 @@ import { ArrowRight, Download, ExternalLink, FileArchive, FileCode2 } from 'luci
 definePageMeta({ auth: true });
 useHead({ title: 'Export XML & GZ — EPG Studio' });
 
-const { presets } = useWorkspaceData();
+const { projects } = useWorkspaceData();
 const { user } = useUserSession();
 
 function getPublicXmlUrl(slug: string): string {
@@ -23,77 +23,84 @@ function getPublicXmlGzUrl(slug: string): string {
     <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5">
       <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">Export XMLTV &amp; Gzip Feeds</h2>
       <p class="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-        Choose a channel preset below to inspect the live XMLTV output or share public
+        Choose a project below to inspect the live XMLTV output or share public
         <span class="font-mono text-xs">.xml</span> and
         <span class="font-mono text-xs">.xml.gz</span> feed URLs for all channels marked for export.
       </p>
     </section>
 
     <div
-      v-if="presets.length === 0"
+      v-if="projects.length === 0"
       class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-6 py-12 text-center"
     >
       <FileArchive class="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
-      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">No presets available to export</h3>
+      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">No projects available to export</h3>
       <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
-        Create a channel preset first and configure which parsed source supplies each channel.
+        Create a project lineup from your channel presets first to export XMLTV feeds.
       </p>
-      <NuxtLink
-        to="/presets"
-        class="mt-4 inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
-      >
-        Open Presets
-      </NuxtLink>
+      <div class="mt-4 flex items-center justify-center">
+        <NuxtLink
+          to="/projects"
+          class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
+        >
+          Open Projects
+        </NuxtLink>
+      </div>
     </div>
 
+    <!-- Projects Export Section -->
     <section
       v-else
       class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden"
     >
+      <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Projects</h3>
+        <span class="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">{{ projects.length }}</span>
+      </div>
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-medium text-slate-600 dark:text-slate-400">
-              <th class="py-2.5 px-5">Preset</th>
+              <th class="py-2.5 px-5">Project</th>
               <th class="py-2.5 px-4 text-right">Selected Channels</th>
               <th class="py-2.5 px-5 text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
             <tr
-              v-for="preset in presets"
-              :key="preset.id"
+              v-for="project in projects"
+              :key="project.id"
               class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
             >
               <td class="py-3.5 px-5">
                 <NuxtLink
-                  :to="`/export/${preset.slug}`"
+                  :to="`/export/${project.slug}`"
                   class="font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                 >
-                  {{ preset.name }}
+                  {{ project.name }}
                 </NuxtLink>
                 <p
-                  v-if="preset.description"
+                  v-if="project.description"
                   class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1"
                 >
-                  {{ preset.description }}
+                  {{ project.description }}
                 </p>
               </td>
               <td class="py-3.5 px-4 text-right font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
-                {{ preset.selected_channels }} / {{ preset.total_channels }}
+                {{ project.selected_channels }} / {{ project.total_channels }}
               </td>
               <td class="py-3.5 px-5 text-right whitespace-nowrap">
                 <div class="inline-flex items-center justify-end gap-1.5">
                   <NuxtLink
-                    :to="`/export/${preset.slug}`"
+                    :to="`/export/${project.slug}`"
                     class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded hover:bg-blue-700 transition-colors"
                   >
                     <span>Preview &amp; Export</span>
                     <ArrowRight class="w-3.5 h-3.5" />
                   </NuxtLink>
                   <a
-                    v-if="preset.selected_channels > 0"
-                    :href="getPublicXmlUrl(preset.slug)"
+                    v-if="project.selected_channels > 0"
+                    :href="getPublicXmlUrl(project.slug)"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
@@ -102,16 +109,16 @@ function getPublicXmlGzUrl(slug: string): string {
                     <span>View .xml</span>
                   </a>
                   <a
-                    v-if="preset.selected_channels > 0"
-                    :href="`/api/presets/${preset.slug}/export.xml`"
+                    v-if="project.selected_channels > 0"
+                    :href="`/api/projects/${project.slug}/export.xml`"
                     class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
                   >
                     <FileCode2 class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                     <span>.xml</span>
                   </a>
                   <a
-                    v-if="preset.selected_channels > 0"
-                    :href="getPublicXmlGzUrl(preset.slug)"
+                    v-if="project.selected_channels > 0"
+                    :href="getPublicXmlGzUrl(project.slug)"
                     class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
                   >
                     <Download class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
