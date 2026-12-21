@@ -54,22 +54,16 @@ export function slugifyProjectName(name: string): string {
   return slug || 'project';
 }
 
-function getTakenSlugs(
+export function generateUniquePresetSlug(
   executor: Pick<typeof db, 'select'>,
-  baseSlug: string,
+  name: string,
   excludePresetId?: string,
-  excludeProjectId?: string,
-): Set<string> {
+): string {
+  const baseSlug = slugifyPresetName(name);
   const presetRows = executor
     .select({ id: presetsTable.id, slug: presetsTable.slug })
     .from(presetsTable)
     .where(sql`(${presetsTable.slug} = ${baseSlug} OR ${presetsTable.slug} LIKE ${`${baseSlug}-%`})`)
-    .all();
-
-  const projectRows = executor
-    .select({ id: projectsTable.id, slug: projectsTable.slug })
-    .from(projectsTable)
-    .where(sql`(${projectsTable.slug} = ${baseSlug} OR ${projectsTable.slug} LIKE ${`${baseSlug}-%`})`)
     .all();
 
   const taken = new Set<string>();
@@ -78,21 +72,6 @@ function getTakenSlugs(
       taken.add(row.slug.toLowerCase());
     }
   }
-  for (const row of projectRows) {
-    if (!excludeProjectId || row.id !== excludeProjectId) {
-      taken.add(row.slug.toLowerCase());
-    }
-  }
-  return taken;
-}
-
-export function generateUniquePresetSlug(
-  executor: Pick<typeof db, 'select'>,
-  name: string,
-  excludePresetId?: string,
-): string {
-  const baseSlug = slugifyPresetName(name);
-  const taken = getTakenSlugs(executor, baseSlug, excludePresetId, undefined);
 
   if (!taken.has(baseSlug)) {
     return baseSlug;
@@ -111,7 +90,18 @@ export function generateUniqueProjectSlug(
   excludeProjectId?: string,
 ): string {
   const baseSlug = slugifyProjectName(name);
-  const taken = getTakenSlugs(executor, baseSlug, undefined, excludeProjectId);
+  const projectRows = executor
+    .select({ id: projectsTable.id, slug: projectsTable.slug })
+    .from(projectsTable)
+    .where(sql`(${projectsTable.slug} = ${baseSlug} OR ${projectsTable.slug} LIKE ${`${baseSlug}-%`})`)
+    .all();
+
+  const taken = new Set<string>();
+  for (const row of projectRows) {
+    if (!excludeProjectId || row.id !== excludeProjectId) {
+      taken.add(row.slug.toLowerCase());
+    }
+  }
 
   if (!taken.has(baseSlug)) {
     return baseSlug;
@@ -500,153 +490,6 @@ export function hasProgrammeEndingInFuture(
     }
   }
   return false;
-}
-
-export function buildExportForPreset(
-  presetIdOrSlug: string,
-  explicitChannelIds: string[] | null,
-  userId?: string,
-  slugOnly = false,
-): {
-  preset: PresetRow;
-  xml: string;
-  channelCount: number;
-  programmeCount: number;
-} {
-  const preset =
-    slugOnly && userId
-      ? resolvePresetBySlug(presetIdOrSlug, userId)
-      : resolvePreset(presetIdOrSlug, userId);
-  if (!preset) {
-    throw new Error('Preset not found.');
-  }
-  const presetId = preset.id;
-  const nowMs = Date.now();
-
-  let selectedRows: PresetChannelRow[];
-  if (explicitChannelIds && explicitChannelIds.length > 0) {
-    selectedRows = db
-      .select()
-      .from(presetChannels)
-      .where(
-        and(
-          eq(presetChannels.preset_id, presetId),
-          inArray(presetChannels.id, explicitChannelIds),
-        ),
-      )
-      .orderBy(asc(presetChannels.sort_order), asc(presetChannels.id))
-      .all();
-  } else {
-    selectedRows = db
-      .select()
-      .from(presetChannels)
-      .where(and(eq(presetChannels.preset_id, presetId), eq(presetChannels.is_selected, 1)))
-      .orderBy(asc(presetChannels.sort_order), asc(presetChannels.id))
-      .all();
-  }
-
-  const exportChannels: ExportChannelSpec[] = [];
-  const seenExportChannelIds = new Set<string>();
-  const exportProgrammes: Array<ProgrammeRow & { output_channel_id: string }> = [];
-
-  for (const row of selectedRows) {
-    const candidates = db
-      .select({
-        source_id: presetChannelSources.source_id,
-        channel_xml_id: presetChannelSources.channel_xml_id,
-      })
-      .from(presetChannelSources)
-      .innerJoin(sourcesTable, eq(sourcesTable.id, presetChannelSources.source_id))
-      .where(
-        userId
-          ? and(
-              eq(presetChannelSources.preset_channel_id, row.id),
-              eq(sourcesTable.user_id, userId),
-            )
-          : eq(presetChannelSources.preset_channel_id, row.id),
-      )
-      .orderBy(asc(presetChannelSources.priority), asc(presetChannelSources.id))
-      .all();
-
-    let sourceProgs: ProgrammeRow[] = [];
-    let usedSourceId: string | null = null;
-    let usedChannelXmlId: string | null = null;
-
-    for (const candidate of candidates) {
-      const progs = db
-        .select()
-        .from(programmesTable)
-        .where(
-          and(
-            eq(programmesTable.source_id, candidate.source_id),
-            eq(programmesTable.channel_xml_id, candidate.channel_xml_id),
-          ),
-        )
-        .orderBy(sql`COALESCE(${programmesTable.start_iso}, ${programmesTable.start_time}) ASC`)
-        .all();
-
-      if (progs.length > 0 && hasProgrammeEndingInFuture(progs, nowMs)) {
-        sourceProgs = progs;
-        usedSourceId = candidate.source_id;
-        usedChannelXmlId = candidate.channel_xml_id;
-        break;
-      }
-    }
-
-    if (sourceProgs.length === 0) {
-      continue;
-    }
-
-    const chMeta =
-      usedSourceId !== null && usedChannelXmlId !== null
-        ? db
-            .select({
-              icon_url: channelsTable.icon_url,
-              channel_url: channelsTable.channel_url,
-            })
-            .from(channelsTable)
-            .where(
-              and(
-                eq(channelsTable.source_id, usedSourceId),
-                eq(channelsTable.xml_id, usedChannelXmlId),
-              ),
-            )
-            .get()
-        : undefined;
-
-    const customChannelId = row.output_channel_id.trim();
-    const customChannelName = row.output_display_name.trim() || customChannelId;
-
-    if (!seenExportChannelIds.has(customChannelId)) {
-      seenExportChannelIds.add(customChannelId);
-      exportChannels.push({
-        output_channel_id: customChannelId,
-        output_display_name: customChannelName,
-        output_icon_url: row.output_icon_url ?? chMeta?.icon_url ?? null,
-        channel_url: chMeta?.channel_url ?? null,
-      });
-    }
-
-    for (const p of sourceProgs) {
-      exportProgrammes.push({
-        ...p,
-        output_channel_id: customChannelId,
-      });
-    }
-  }
-
-  const xml = generateXmltvString(
-    exportChannels,
-    exportProgrammes,
-    `EPG Studio (${preset.name})`,
-  );
-
-  return {
-    preset,
-    xml,
-    channelCount: exportChannels.length,
-    programmeCount: exportProgrammes.length,
-  };
 }
 
 export function parseQueryChannelIds(raw: unknown): string[] | null {
@@ -1114,43 +957,5 @@ export function buildExportForProject(
     xml,
     channelCount: exportChannels.length,
     programmeCount: exportProgrammes.length,
-  };
-}
-
-export function buildExportForFeed(
-  idOrSlug: string,
-  explicitChannelIds: string[] | null,
-  userId?: string,
-  slugOnly = false,
-): {
-  kind: 'project' | 'preset';
-  entity: ProjectRow | PresetRow;
-  xml: string;
-  channelCount: number;
-  programmeCount: number;
-} {
-  const project =
-    slugOnly && userId
-      ? resolveProjectBySlug(idOrSlug, userId)
-      : resolveProject(idOrSlug, userId);
-
-  if (project) {
-    const res = buildExportForProject(idOrSlug, explicitChannelIds, userId, slugOnly);
-    return {
-      kind: 'project',
-      entity: res.project,
-      xml: res.xml,
-      channelCount: res.channelCount,
-      programmeCount: res.programmeCount,
-    };
-  }
-
-  const presetRes = buildExportForPreset(idOrSlug, explicitChannelIds, userId, slugOnly);
-  return {
-    kind: 'preset',
-    entity: presetRes.preset,
-    xml: presetRes.xml,
-    channelCount: presetRes.channelCount,
-    programmeCount: presetRes.programmeCount,
   };
 }

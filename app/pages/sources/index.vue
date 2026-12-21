@@ -29,11 +29,18 @@ const programmeFilterMatchMode = ref<ProgrammeFilterMatchMode>('contains');
 const programmeFilterCaseSensitive = ref(false);
 const submitting = ref(false);
 const refreshingId = ref<string | null>(null);
+const refreshingAll = ref(false);
+const refreshAllProgress = ref<{ done: number; total: number } | null>(null);
 const deletingId = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const successMsg = ref<string | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const editingFilterSource = ref<Source | null>(null);
+
+const refreshableSources = computed(() =>
+  sources.value.filter((s) => !s.url.startsWith('manual://')),
+);
+const isAnyRefreshing = computed(() => refreshingAll.value || refreshingId.value !== null);
 
 function formatFilterRuleLabel(source: Source): string {
   const modeMap: Record<ProgrammeFilterMatchMode, string> = {
@@ -93,6 +100,7 @@ async function handleAddSource() {
 }
 
 async function handleRefresh(source: Source) {
+  if (isAnyRefreshing.value) return;
   errorMsg.value = null;
   successMsg.value = null;
   refreshingId.value = source.id;
@@ -109,6 +117,57 @@ async function handleRefresh(source: Source) {
     await refreshAll();
   } finally {
     refreshingId.value = null;
+  }
+}
+
+async function handleRefreshAll() {
+  const targets = [...refreshableSources.value];
+  if (targets.length === 0 || isAnyRefreshing.value) return;
+
+  errorMsg.value = null;
+  successMsg.value = null;
+  refreshingAll.value = true;
+  refreshAllProgress.value = { done: 0, total: targets.length };
+
+  let succeeded = 0;
+  let totalFiltered = 0;
+  const failures: string[] = [];
+
+  try {
+    for (const source of targets) {
+      refreshingId.value = source.id;
+      try {
+        const updated = await api.refreshSource(source.id);
+        succeeded++;
+        totalFiltered += updated.excludedProgrammesCount ?? 0;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Refresh failed';
+        failures.push(`${source.name}: ${msg}`);
+      } finally {
+        refreshAllProgress.value = {
+          done: (refreshAllProgress.value?.done ?? 0) + 1,
+          total: targets.length,
+        };
+      }
+    }
+
+    await refreshAll();
+
+    if (succeeded > 0) {
+      const filteredNote =
+        totalFiltered > 0 ? ` (filtered out ${formatNumber(totalFiltered)} programmes)` : '';
+      successMsg.value = `Refreshed ${succeeded} of ${targets.length} ${targets.length === 1 ? 'source' : 'sources'}${filteredNote}.`;
+    }
+
+    if (failures.length > 0) {
+      const preview = failures.slice(0, 3).join('; ');
+      const extra = failures.length > 3 ? ` (+${failures.length - 3} more)` : '';
+      errorMsg.value = `Failed to refresh ${failures.length} ${failures.length === 1 ? 'source' : 'sources'}: ${preview}${extra}.`;
+    }
+  } finally {
+    refreshingId.value = null;
+    refreshingAll.value = false;
+    refreshAllProgress.value = null;
   }
 }
 
@@ -355,6 +414,28 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
             {{ sources.length }} {{ sources.length === 1 ? 'source' : 'sources' }} stored locally
           </p>
         </div>
+
+        <button
+          v-if="sources.length > 0"
+          type="button"
+          :disabled="refreshableSources.length === 0 || isAnyRefreshing"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+          :title="
+            refreshableSources.length === 0
+              ? 'No remote URL sources to refresh'
+              : 'Re-fetch and re-parse all remote URL sources'
+          "
+          @click="handleRefreshAll"
+        >
+          <RefreshCw
+            class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400"
+            :class="{ 'animate-spin': refreshingAll }"
+          />
+          <span v-if="refreshingAll && refreshAllProgress">
+            Refreshing {{ refreshAllProgress.done }}/{{ refreshAllProgress.total }}...
+          </span>
+          <span v-else>Refresh All</span>
+        </button>
       </div>
 
       <div v-if="loadingSources && sources.length === 0" class="p-6 space-y-3">
@@ -467,7 +548,7 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
                   <button
                     v-if="!source.url.startsWith('manual://')"
                     type="button"
-                    :disabled="refreshingId === source.id"
+                    :disabled="isAnyRefreshing"
                     class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors disabled:opacity-50"
                     title="Re-fetch and re-parse from URL"
                     @click="handleRefresh(source)"
@@ -480,7 +561,7 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
                   </button>
                   <button
                     type="button"
-                    :disabled="deletingId === source.id"
+                    :disabled="deletingId === source.id || isAnyRefreshing"
                     class="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-red-50 dark:hover:bg-red-950/50 hover:border-red-200 dark:hover:border-red-800/70 transition-colors disabled:opacity-50"
                     title="Delete source from SQLite"
                     @click="handleDelete(source)"

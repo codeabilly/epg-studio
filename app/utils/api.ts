@@ -463,15 +463,6 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
     },
 
     // Export
-    async getExportPreview(presetId: string, channelIds?: string[]): Promise<ExportPreview> {
-      const params = new URLSearchParams();
-      if (channelIds && channelIds.length > 0) {
-        params.set('channelIds', channelIds.join(','));
-      }
-      const qs = params.toString();
-      return request(`/api/presets/${presetId}/preview${qs ? `?${qs}` : ''}`);
-    },
-
     async getProjectExportPreview(projectId: string, channelIds?: string[]): Promise<ExportPreview> {
       const params = new URLSearchParams();
       if (channelIds && channelIds.length > 0) {
