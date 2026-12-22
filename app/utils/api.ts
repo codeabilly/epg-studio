@@ -235,6 +235,13 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       await request(`/api/presets/${id}`, { method: 'DELETE' });
     },
 
+    async deletePresets(ids: string[]): Promise<{ deleted: number }> {
+      return request<{ deleted: number }>('/api/presets/delete', {
+        method: 'POST',
+        body: { ids },
+      });
+    },
+
     async duplicatePreset(id: string, name?: string): Promise<Preset> {
       const data = await request<{ preset: Preset }>(`/api/presets/${id}/duplicate`, {
         method: 'POST',
@@ -323,6 +330,15 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       await trackSave(
         request(`/api/presets/${presetId}/channels/${channelRowId}`, {
           method: 'DELETE',
+        }),
+      );
+    },
+
+    async removePresetChannels(presetId: string, ids: string[]): Promise<{ deleted: number }> {
+      return trackSave(
+        request(`/api/presets/${presetId}/channels/delete`, {
+          method: 'POST',
+          body: { ids },
         }),
       );
     },

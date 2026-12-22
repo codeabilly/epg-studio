@@ -16,8 +16,59 @@ const creatingPreset = ref(false);
 const createModalError = ref<string | null>(null);
 const duplicatingId = ref<string | null>(null);
 const deletingId = ref<string | null>(null);
+const selectedPresetIds = ref<string[]>([]);
+const deletingSelected = ref(false);
 const nowPlayingPreset = ref<Preset | null>(null);
+const feedbackMsg = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
+
+const selectedPresetIdSet = computed(() => new Set(selectedPresetIds.value));
+const selectedCount = computed(() => selectedPresetIds.value.length);
+const allPresetsSelected = computed(
+  () => presets.value.length > 0 && presets.value.every((p) => selectedPresetIdSet.value.has(p.id)),
+);
+const somePresetsSelected = computed(
+  () => selectedCount.value > 0 && !allPresetsSelected.value,
+);
+
+watch(presets, (next) => {
+  const validIds = new Set(next.map((p) => p.id));
+  selectedPresetIds.value = selectedPresetIds.value.filter((id) => validIds.has(id));
+});
+
+function isPresetSelected(id: string): boolean {
+  return selectedPresetIdSet.value.has(id);
+}
+
+function togglePresetSelection(id: string) {
+  if (selectedPresetIdSet.value.has(id)) {
+    selectedPresetIds.value = selectedPresetIds.value.filter((item) => item !== id);
+  } else {
+    selectedPresetIds.value = [...selectedPresetIds.value, id];
+  }
+}
+
+function handleBulkSelect(selectAll: boolean) {
+  selectedPresetIds.value = selectAll ? presets.value.map((p) => p.id) : [];
+}
+
+async function handleDeleteSelected() {
+  if (selectedPresetIds.value.length === 0 || deletingSelected.value) return;
+  deletingSelected.value = true;
+  errorMsg.value = null;
+  feedbackMsg.value = null;
+  const idsToDelete = [...selectedPresetIds.value];
+  try {
+    const res = await api.deletePresets(idsToDelete);
+    selectedPresetIds.value = [];
+    feedbackMsg.value = `Deleted ${res.deleted} selected ${res.deleted === 1 ? 'preset' : 'presets'}.`;
+    await refreshPresets();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to delete selected presets.';
+  } finally {
+    deletingSelected.value = false;
+  }
+}
 
 function formatTimestamp(iso: string): string {
   return formatUtcOrLocalTimestamp(iso, isHydrated.value);
@@ -60,11 +111,13 @@ async function handleDuplicatePreset(preset: Preset) {
 }
 
 async function handleDeletePreset(preset: Preset) {
-  if (deletingId.value) return;
+  if (deletingId.value || deletingSelected.value) return;
   deletingId.value = preset.id;
   errorMsg.value = null;
+  feedbackMsg.value = null;
   try {
     await api.deletePreset(preset.id);
+    selectedPresetIds.value = selectedPresetIds.value.filter((id) => id !== preset.id);
     await refreshPresets();
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to delete preset.';
@@ -102,6 +155,12 @@ async function handleDeletePreset(preset: Preset) {
     >
       {{ errorMsg }}
     </div>
+    <div
+      v-if="feedbackMsg"
+      class="p-3 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-sm text-emerald-900 dark:text-emerald-200"
+    >
+      {{ feedbackMsg }}
+    </div>
 
     <!-- Empty State -->
     <div
@@ -138,13 +197,70 @@ async function handleDeletePreset(preset: Preset) {
       v-else
       class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden"
     >
+      <!-- Bulk Selection Toolbar -->
+      <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+          <template v-if="selectedCount > 0">
+            {{ selectedCount }} selected ·
+          </template>
+          {{ presets.length }} {{ presets.length === 1 ? 'preset' : 'presets' }}
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            :disabled="allPresetsSelected || deletingSelected"
+            class="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 whitespace-nowrap disabled:opacity-50"
+            @click="handleBulkSelect(true)"
+          >
+            Select All
+          </button>
+          <button
+            type="button"
+            :disabled="selectedCount === 0 || deletingSelected"
+            class="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 whitespace-nowrap disabled:opacity-50"
+            @click="handleBulkSelect(false)"
+          >
+            Deselect All
+          </button>
+          <button
+            type="button"
+            :disabled="selectedCount === 0 || deletingSelected"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/70 rounded hover:bg-red-50 dark:hover:bg-red-950/50 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+            @click="handleDeleteSelected"
+          >
+            <Trash2 class="w-3.5 h-3.5" />
+            <span>
+              {{
+                deletingSelected
+                  ? 'Deleting...'
+                  : selectedCount > 0
+                    ? `Delete Selected (${selectedCount})`
+                    : 'Delete Selected'
+              }}
+            </span>
+          </button>
+        </div>
+      </div>
+
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-medium text-slate-600 dark:text-slate-400">
+              <th class="py-2.5 px-4 w-20">
+                <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    :checked="allPresetsSelected"
+                    :indeterminate="somePresetsSelected"
+                    aria-label="Select all presets"
+                    class="w-4 h-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-blue-600 focus:ring-blue-600"
+                    @change="handleBulkSelect(!allPresetsSelected)"
+                  />
+                  <span>Select</span>
+                </label>
+              </th>
               <th class="py-2.5 px-5">Preset Name</th>
-              <th class="py-2.5 px-4 text-right">Selected</th>
-              <th class="py-2.5 px-4 text-right">Total Channels</th>
+              <th class="py-2.5 px-4 text-right">Channels</th>
               <th class="py-2.5 px-4">Updated</th>
               <th class="py-2.5 px-5 text-right">Actions</th>
             </tr>
@@ -153,8 +269,22 @@ async function handleDeletePreset(preset: Preset) {
             <tr
               v-for="preset in presets"
               :key="preset.id"
-              class="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+              class="transition-colors"
+              :class="
+                isPresetSelected(preset.id)
+                  ? 'bg-blue-50/50 dark:bg-blue-950/25'
+                  : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
+              "
             >
+              <td class="py-3.5 px-4">
+                <input
+                  type="checkbox"
+                  :checked="isPresetSelected(preset.id)"
+                  :aria-label="`Select ${preset.name}`"
+                  class="w-4 h-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                  @change="togglePresetSelection(preset.id)"
+                />
+              </td>
               <td class="py-3.5 px-5">
                 <NuxtLink
                   :to="`/presets/${preset.slug}`"
@@ -168,9 +298,6 @@ async function handleDeletePreset(preset: Preset) {
                 >
                   {{ preset.description }}
                 </p>
-              </td>
-              <td class="py-3.5 px-4 text-right font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
-                {{ preset.selected_channels }}
               </td>
               <td class="py-3.5 px-4 text-right font-mono text-xs text-slate-800 dark:text-slate-200 tabular-nums">
                 {{ preset.total_channels }}
@@ -198,7 +325,7 @@ async function handleDeletePreset(preset: Preset) {
                   </NuxtLink>
                   <button
                     type="button"
-                    :disabled="duplicatingId === preset.id"
+                    :disabled="duplicatingId === preset.id || deletingSelected"
                     class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors disabled:opacity-50"
                     title="Duplicate preset"
                     @click="handleDuplicatePreset(preset)"
@@ -208,7 +335,7 @@ async function handleDeletePreset(preset: Preset) {
                   </button>
                   <button
                     type="button"
-                    :disabled="deletingId === preset.id"
+                    :disabled="deletingId === preset.id || deletingSelected"
                     class="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-red-50 dark:hover:bg-red-950/50 hover:border-red-200 dark:hover:border-red-800/70 transition-colors disabled:opacity-50"
                     title="Delete preset"
                     @click="handleDeletePreset(preset)"

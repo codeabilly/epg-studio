@@ -3,13 +3,11 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  CheckSquare,
   Copy,
   Layers,
   Plus,
   Search,
   SlidersHorizontal,
-  Square,
   Trash2,
   Upload,
   X,
@@ -104,6 +102,8 @@ const editingPresetDesc = ref(initialPresetData.value?.preset?.description ?? ''
 const isEditingHeader = ref(false);
 const duplicatingPreset = ref(false);
 const channelFilter = ref('');
+const selectedRowIds = ref<string[]>([]);
+const deletingSelected = ref(false);
 const feedbackMsg = ref<string | null>(null);
 const errorMsg = ref<string | null>(initialPresetData.value?.error ?? null);
 
@@ -125,14 +125,24 @@ const filteredPresetChannels = computed(() => {
 
 const hasActiveFilter = computed(() => channelFilter.value.trim().length > 0);
 
-const selectedCount = computed(
-  () => presetChannels.value.filter((c) => c.is_selected === 1).length,
-);
+const selectedRowIdSet = computed(() => new Set(selectedRowIds.value));
+
+const selectedCount = computed(() => selectedRowIds.value.length);
+
+const allFilteredSelected = computed(() => {
+  if (filteredPresetChannels.value.length === 0) return false;
+  const set = selectedRowIdSet.value;
+  return filteredPresetChannels.value.every((c) => set.has(c.id));
+});
+
+const someFilteredSelected = computed(() => {
+  if (filteredPresetChannels.value.length === 0 || allFilteredSelected.value) return false;
+  const set = selectedRowIdSet.value;
+  return filteredPresetChannels.value.some((c) => set.has(c.id));
+});
 
 const totalEffectiveProgrammes = computed(() =>
-  presetChannels.value
-    .filter((c) => c.is_selected === 1)
-    .reduce((sum, ch) => sum + ch.active_programme_count, 0),
+  presetChannels.value.reduce((sum, ch) => sum + ch.active_programme_count, 0),
 );
 
 function sourceChannelKey(sourceId: string, xmlId: string): string {
@@ -158,6 +168,8 @@ async function loadPresetDetails(id: string | null) {
     const data = await api.getPresetChannels(id);
     activePreset.value = data.preset;
     presetChannels.value = data.channels;
+    const validIds = new Set(data.channels.map((c) => c.id));
+    selectedRowIds.value = selectedRowIds.value.filter((id) => validIds.has(id));
     editingPresetName.value = data.preset.name;
     editingPresetDesc.value = data.preset.description ?? '';
   } catch (err) {
@@ -183,6 +195,7 @@ watch(initialPresetData, (next) => {
 
 watch(presetId, () => {
   channelFilter.value = '';
+  selectedRowIds.value = [];
 });
 
 watch(sources, () => {
@@ -396,20 +409,57 @@ async function saveModalSources() {
   }
 }
 
-async function handleBulkSelect(selectAll: boolean) {
-  if (!activePreset.value) return;
-  const scopedIds = hasActiveFilter.value
-    ? filteredPresetChannels.value.map((c) => c.id)
-    : undefined;
-  if (scopedIds && scopedIds.length === 0) return;
-  await api.bulkSelectPresetChannels(activePreset.value.id, selectAll, scopedIds);
-  await loadPresetDetails(activePreset.value.id);
-  await refreshPresets();
+function isRowSelected(id: string): boolean {
+  return selectedRowIdSet.value.has(id);
+}
+
+function toggleRowSelection(id: string) {
+  if (selectedRowIdSet.value.has(id)) {
+    selectedRowIds.value = selectedRowIds.value.filter((item) => item !== id);
+  } else {
+    selectedRowIds.value = [...selectedRowIds.value, id];
+  }
+}
+
+function handleBulkSelect(selectAll: boolean) {
+  const scopedIds = filteredPresetChannels.value.map((c) => c.id);
+  if (scopedIds.length === 0) return;
+
+  if (selectAll) {
+    const next = new Set(selectedRowIds.value);
+    for (const id of scopedIds) {
+      next.add(id);
+    }
+    selectedRowIds.value = Array.from(next);
+  } else {
+    const removeSet = new Set(scopedIds);
+    selectedRowIds.value = selectedRowIds.value.filter((id) => !removeSet.has(id));
+  }
+}
+
+async function handleDeleteSelected() {
+  if (!activePreset.value || selectedRowIds.value.length === 0 || deletingSelected.value) return;
+  deletingSelected.value = true;
+  errorMsg.value = null;
+  feedbackMsg.value = null;
+  const idsToDelete = [...selectedRowIds.value];
+  try {
+    const res = await api.removePresetChannels(activePreset.value.id, idsToDelete);
+    selectedRowIds.value = [];
+    feedbackMsg.value = `Deleted ${res.deleted} selected ${res.deleted === 1 ? 'channel' : 'channels'} from "${activePreset.value.name}".`;
+    await loadPresetDetails(activePreset.value.id);
+    await refreshPresets();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to delete selected channels.';
+  } finally {
+    deletingSelected.value = false;
+  }
 }
 
 async function handleRemoveRow(row: PresetChannel) {
   if (!activePreset.value) return;
   await api.removePresetChannel(activePreset.value.id, row.id);
+  selectedRowIds.value = selectedRowIds.value.filter((id) => id !== row.id);
   await loadPresetDetails(activePreset.value.id);
   await refreshPresets();
 }
@@ -566,7 +616,7 @@ async function confirmAddPickerChannels() {
         >
           <option v-if="presets.length === 0" value="">No presets created</option>
           <option v-for="p in presets" :key="p.id" :value="p.slug">
-            {{ p.name }} ({{ p.selected_channels }}/{{ p.total_channels }} selected)
+            {{ p.name }} ({{ p.total_channels }} {{ p.total_channels === 1 ? 'channel' : 'channels' }})
           </option>
         </select>
 
@@ -674,7 +724,7 @@ async function confirmAddPickerChannels() {
           </p>
           <p v-else class="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Source priority is evaluated top-to-bottom per channel; the first source with programmes
-            available fills the exported guide.
+            available provides the schedule for Projects using this preset.
           </p>
         </div>
 
@@ -713,10 +763,13 @@ async function confirmAddPickerChannels() {
 
         <div class="flex flex-wrap items-center gap-3 shrink-0">
           <div class="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {{ selectedCount }}/{{ presetChannels.length }} channels selected ·
+            <template v-if="selectedCount > 0">
+              {{ selectedCount }} selected ·
+            </template>
+            {{ presetChannels.length }} {{ presetChannels.length === 1 ? 'channel' : 'channels' }} ·
             {{ formatNumber(totalEffectiveProgrammes) }} programmes
           </div>
-          <div v-if="presetChannels.length > 0" class="flex items-center gap-1.5">
+          <div v-if="presetChannels.length > 0" class="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               :disabled="hasActiveFilter && filteredPresetChannels.length === 0"
@@ -727,11 +780,28 @@ async function confirmAddPickerChannels() {
             </button>
             <button
               type="button"
-              :disabled="hasActiveFilter && filteredPresetChannels.length === 0"
+              :disabled="selectedCount === 0 || (hasActiveFilter && filteredPresetChannels.length === 0)"
               class="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 whitespace-nowrap disabled:opacity-50"
               @click="handleBulkSelect(false)"
             >
               {{ hasActiveFilter ? 'Deselect Filtered' : 'Deselect All' }}
+            </button>
+            <button
+              type="button"
+              :disabled="selectedCount === 0 || deletingSelected"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/70 rounded hover:bg-red-50 dark:hover:bg-red-950/50 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              @click="handleDeleteSelected"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+              <span>
+                {{
+                  deletingSelected
+                    ? 'Deleting...'
+                    : selectedCount > 0
+                      ? `Delete Selected (${selectedCount})`
+                      : 'Delete Selected'
+                }}
+              </span>
             </button>
           </div>
         </div>
@@ -812,7 +882,20 @@ async function confirmAddPickerChannels() {
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-medium text-slate-600 dark:text-slate-400">
-              <th class="py-2.5 px-3 w-10 text-center">Export</th>
+              <th class="py-2.5 px-3 w-20">
+                <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    :checked="allFilteredSelected"
+                    :indeterminate="someFilteredSelected"
+                    :title="allFilteredSelected ? 'Deselect visible channels' : 'Select visible channels'"
+                    aria-label="Toggle select all visible channels"
+                    class="w-4 h-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-blue-600 focus:ring-blue-600"
+                    @change="handleBulkSelect(!allFilteredSelected)"
+                  />
+                  <span>Select</span>
+                </label>
+              </th>
               <th class="py-2.5 px-3 w-56">Output Channel</th>
               <th class="py-2.5 px-3">Currently Playing</th>
               <th class="py-2.5 px-3 w-44">Fallbacks</th>
@@ -826,22 +909,21 @@ async function confirmAddPickerChannels() {
               :key="row.id"
               class="transition-colors"
               :class="
-                row.is_selected === 1
-                  ? 'bg-white dark:bg-slate-900 hover:bg-slate-50/40 dark:hover:bg-slate-800/40'
-                  : 'bg-slate-50/50 dark:bg-slate-950/50 text-slate-500 dark:text-slate-400'
+                isRowSelected(row.id)
+                  ? 'bg-blue-50/50 dark:bg-blue-950/25'
+                  : 'bg-white dark:bg-slate-900 hover:bg-slate-50/40 dark:hover:bg-slate-800/40'
               "
             >
-              <!-- Export Toggle -->
-              <td class="py-3.5 px-3 text-center">
-                <button
-                  type="button"
-                  class="p-1 text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                  :title="row.is_selected === 1 ? 'Included in export' : 'Excluded from export'"
-                  @click="handleRowUpdate(row, { is_selected: row.is_selected !== 1 })"
-                >
-                  <CheckSquare v-if="row.is_selected === 1" class="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <Square v-else class="w-4 h-4 text-slate-400 dark:text-slate-500" />
-                </button>
+              <!-- Row Selection Checkbox -->
+              <td class="py-3.5 px-3">
+                <input
+                  type="checkbox"
+                  :checked="isRowSelected(row.id)"
+                  :title="isRowSelected(row.id) ? 'Deselect channel' : 'Select channel'"
+                  :aria-label="isRowSelected(row.id) ? `Deselect ${row.output_display_name}` : `Select ${row.output_display_name}`"
+                  class="w-4 h-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                  @change="toggleRowSelection(row.id)"
+                />
               </td>
 
               <!-- Output Name & XML ID -->

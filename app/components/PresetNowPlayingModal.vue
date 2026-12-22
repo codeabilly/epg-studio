@@ -19,7 +19,6 @@ const channels = ref<PresetChannel[]>([]);
 const loading = ref(false);
 const errorMsg = ref<string | null>(null);
 const searchQuery = ref('');
-const selectedOnly = ref(true);
 let fetchSequence = 0;
 
 async function loadNowPlaying() {
@@ -48,7 +47,6 @@ watch(
   ([isOpen]) => {
     if (isOpen && props.preset) {
       searchQuery.value = '';
-      selectedOnly.value = true;
       loadNowPlaying();
     } else if (!isOpen) {
       fetchSequence++;
@@ -60,14 +58,10 @@ watch(
   { immediate: true },
 );
 
-const scopedChannels = computed(() =>
-  selectedOnly.value ? channels.value.filter((ch) => ch.is_selected === 1) : channels.value,
-);
-
 const filteredChannels = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return scopedChannels.value;
-  return scopedChannels.value.filter(
+  if (!q) return channels.value;
+  return channels.value.filter(
     (ch) =>
       ch.output_display_name.toLowerCase().includes(q) ||
       ch.output_channel_id.toLowerCase().includes(q) ||
@@ -77,7 +71,7 @@ const filteredChannels = computed(() => {
 });
 
 const liveCount = computed(
-  () => scopedChannels.value.filter((ch) => ch.now_playing !== null).length,
+  () => channels.value.filter((ch) => ch.now_playing !== null).length,
 );
 </script>
 
@@ -143,15 +137,6 @@ const liveCount = computed(
             <X class="w-3.5 h-3.5" />
           </button>
         </div>
-
-        <label class="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer shrink-0">
-          <input
-            v-model="selectedOnly"
-            type="checkbox"
-            class="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-blue-600 focus:ring-blue-600"
-          />
-          <span>Selected for export only</span>
-        </label>
       </div>
 
       <!-- Body -->
@@ -179,11 +164,7 @@ const liveCount = computed(
           v-else-if="filteredChannels.length === 0"
           class="p-8 text-center text-sm text-slate-500 dark:text-slate-400"
         >
-          {{
-            selectedOnly && scopedChannels.length === 0
-              ? 'No channels are selected for export in this preset.'
-              : 'No channels match your filter.'
-          }}
+          No channels match your filter.
         </div>
 
         <div v-else class="divide-y divide-slate-200 dark:divide-slate-800">
@@ -251,7 +232,7 @@ const liveCount = computed(
       <!-- Footer -->
       <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 bg-white dark:bg-slate-900">
         <span class="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
-          {{ liveCount }} airing now · {{ scopedChannels.length }} channels
+          {{ liveCount }} airing now · {{ channels.length }} channels
         </span>
         <div class="flex items-center gap-2">
           <NuxtLink
