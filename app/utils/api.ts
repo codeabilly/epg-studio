@@ -343,6 +343,19 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       );
     },
 
+    async movePresetChannels(
+      presetId: string,
+      ids: string[],
+      targetPresetId: string,
+    ): Promise<{ moved: number; targetPreset: { id: string; slug: string; name: string } }> {
+      return trackSave(
+        request(`/api/presets/${presetId}/channels/move`, {
+          method: 'POST',
+          body: { ids, targetPresetId },
+        }),
+      );
+    },
+
     async getAllPresetChannels(presetId?: string | null, query?: string): Promise<PresetChannelOption[]> {
       const params = new URLSearchParams();
       if (presetId) params.set('presetId', presetId);

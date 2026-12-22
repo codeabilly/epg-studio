@@ -2,6 +2,7 @@
 import {
   ArrowDown,
   ArrowLeft,
+  ArrowRightLeft,
   ArrowUp,
   Copy,
   Layers,
@@ -104,6 +105,11 @@ const duplicatingPreset = ref(false);
 const channelFilter = ref('');
 const selectedRowIds = ref<string[]>([]);
 const deletingSelected = ref(false);
+const showMoveModal = ref(false);
+const moveTargetPresetId = ref('');
+const movingSelected = ref(false);
+const moveModalError = ref<string | null>(null);
+const movedTargetLink = ref<{ slug: string; name: string } | null>(null);
 const feedbackMsg = ref<string | null>(null);
 const errorMsg = ref<string | null>(initialPresetData.value?.error ?? null);
 
@@ -140,6 +146,10 @@ const someFilteredSelected = computed(() => {
   const set = selectedRowIdSet.value;
   return filteredPresetChannels.value.some((c) => set.has(c.id));
 });
+
+const otherPresets = computed(() =>
+  presets.value.filter((p) => p.id !== activePreset.value?.id),
+);
 
 const totalEffectiveProgrammes = computed(() =>
   presetChannels.value.reduce((sum, ch) => sum + ch.active_programme_count, 0),
@@ -196,6 +206,8 @@ watch(initialPresetData, (next) => {
 watch(presetId, () => {
   channelFilter.value = '';
   selectedRowIds.value = [];
+  showMoveModal.value = false;
+  movedTargetLink.value = null;
 });
 
 watch(sources, () => {
@@ -437,11 +449,61 @@ function handleBulkSelect(selectAll: boolean) {
   }
 }
 
+function openMoveModal() {
+  if (selectedRowIds.value.length === 0 || otherPresets.value.length === 0) return;
+  moveModalError.value = null;
+  if (!otherPresets.value.some((p) => p.id === moveTargetPresetId.value)) {
+    moveTargetPresetId.value = otherPresets.value[0]?.id ?? '';
+  }
+  showMoveModal.value = true;
+}
+
+async function handleMoveSelected() {
+  if (
+    !activePreset.value ||
+    selectedRowIds.value.length === 0 ||
+    !moveTargetPresetId.value ||
+    movingSelected.value
+  ) {
+    return;
+  }
+
+  movingSelected.value = true;
+  moveModalError.value = null;
+  errorMsg.value = null;
+  feedbackMsg.value = null;
+  movedTargetLink.value = null;
+
+  const idsToMove = [...selectedRowIds.value];
+  try {
+    const res = await api.movePresetChannels(
+      activePreset.value.id,
+      idsToMove,
+      moveTargetPresetId.value,
+    );
+    showMoveModal.value = false;
+    selectedRowIds.value = [];
+    feedbackMsg.value = `Moved ${res.moved} selected ${res.moved === 1 ? 'channel' : 'channels'} to "${res.targetPreset.name}".`;
+    movedTargetLink.value = {
+      slug: res.targetPreset.slug,
+      name: res.targetPreset.name,
+    };
+    await loadPresetDetails(activePreset.value.id);
+    await refreshPresets();
+  } catch (err) {
+    moveModalError.value =
+      err instanceof Error ? err.message : 'Failed to move selected channels.';
+  } finally {
+    movingSelected.value = false;
+  }
+}
+
 async function handleDeleteSelected() {
-  if (!activePreset.value || selectedRowIds.value.length === 0 || deletingSelected.value) return;
+  if (!activePreset.value || selectedRowIds.value.length === 0 || deletingSelected.value || movingSelected.value) return;
   deletingSelected.value = true;
   errorMsg.value = null;
   feedbackMsg.value = null;
+  movedTargetLink.value = null;
   const idsToDelete = [...selectedRowIds.value];
   try {
     const res = await api.removePresetChannels(activePreset.value.id, idsToDelete);
@@ -671,9 +733,16 @@ async function confirmAddPickerChannels() {
     </div>
     <div
       v-if="feedbackMsg"
-      class="p-3 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-sm text-emerald-900 dark:text-emerald-200"
+      class="p-3 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-sm text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2"
     >
-      {{ feedbackMsg }}
+      <span>{{ feedbackMsg }}</span>
+      <NuxtLink
+        v-if="movedTargetLink"
+        :to="`/presets/${movedTargetLink.slug}`"
+        class="text-xs font-medium text-emerald-800 dark:text-emerald-300 underline hover:no-underline whitespace-nowrap"
+      >
+        Open {{ movedTargetLink.name }}
+      </NuxtLink>
     </div>
 
     <!-- Not Found State -->
@@ -788,7 +857,23 @@ async function confirmAddPickerChannels() {
             </button>
             <button
               type="button"
-              :disabled="selectedCount === 0 || deletingSelected"
+              :disabled="selectedCount === 0 || otherPresets.length === 0 || movingSelected || deletingSelected"
+              :title="otherPresets.length === 0 ? 'Create another preset first to move channels' : 'Move selected channels to another preset'"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-700 dark:text-blue-300 bg-white dark:bg-slate-800 border border-blue-200 dark:border-blue-800/70 rounded hover:bg-blue-50 dark:hover:bg-blue-950/40 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              @click="openMoveModal"
+            >
+              <ArrowRightLeft class="w-3.5 h-3.5" />
+              <span>
+                {{
+                  selectedCount > 0
+                    ? `Move Selected (${selectedCount})`
+                    : 'Move Selected'
+                }}
+              </span>
+            </button>
+            <button
+              type="button"
+              :disabled="selectedCount === 0 || deletingSelected || movingSelected"
               class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/70 rounded hover:bg-red-50 dark:hover:bg-red-950/50 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
               @click="handleDeleteSelected"
             >
@@ -1503,6 +1588,89 @@ async function confirmAddPickerChannels() {
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- Move Selected Channels Modal -->
+    <div
+      v-if="showMoveModal && activePreset"
+      class="fixed inset-0 z-50 bg-slate-900/40 dark:bg-black/65 flex items-center justify-center p-4"
+      @click.self="showMoveModal = false"
+    >
+      <form
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-full max-w-md shadow-lg overflow-hidden"
+        @submit.prevent="handleMoveSelected"
+      >
+        <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div>
+            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Move {{ selectedCount }} Selected {{ selectedCount === 1 ? 'Channel' : 'Channels' }}
+            </h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Fallback sources and Project references are preserved automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
+            aria-label="Close modal"
+            @click="showMoveModal = false"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div class="p-5 space-y-4">
+          <div
+            v-if="moveModalError"
+            class="p-3 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 text-xs text-red-800 dark:text-red-200"
+          >
+            {{ moveModalError }}
+          </div>
+
+          <div class="space-y-1.5">
+            <label
+              for="move-target-preset"
+              class="block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              Destination Preset
+            </label>
+            <select
+              id="move-target-preset"
+              v-model="moveTargetPresetId"
+              required
+              class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+            >
+              <option v-for="p in otherPresets" :key="p.id" :value="p.id">
+                {{ p.name }} ({{ p.total_channels }} {{ p.total_channels === 1 ? 'channel' : 'channels' }})
+              </option>
+            </select>
+          </div>
+
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Channels will be removed from
+            <span class="font-medium text-slate-700 dark:text-slate-200">{{ activePreset.name }}</span>
+            and appended to the selected destination preset.
+          </p>
+        </div>
+
+        <div class="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/70 dark:bg-slate-800/40">
+          <button
+            type="button"
+            class="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700/70"
+            @click="showMoveModal = false"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            :disabled="!moveTargetPresetId || movingSelected"
+            class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
+          >
+            <ArrowRightLeft class="w-3.5 h-3.5" />
+            <span>{{ movingSelected ? 'Moving...' : 'Move Channels' }}</span>
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 </template>
