@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { ArrowRight, Copy, Layers, Plus, Radio, Trash2 } from 'lucide-vue-next';
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
+  Copy,
+  Layers,
+  Plus,
+  Radio,
+  Trash2,
+} from 'lucide-vue-next';
 import type { CreatePresetSubmitPayload } from '~/components/CreatePresetModal.vue';
 import type { Preset } from '~/types/epg';
 import { formatTimestamp as formatUtcOrLocalTimestamp, useHydrated } from '~/utils/format';
@@ -21,6 +31,51 @@ const deletingSelected = ref(false);
 const nowPlayingPreset = ref<Preset | null>(null);
 const feedbackMsg = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
+
+type PresetSortKey = 'name' | 'channels' | 'updated';
+type SortDirection = 'asc' | 'desc';
+
+const sortKey = ref<PresetSortKey>('updated');
+const sortDirection = ref<SortDirection>('desc');
+
+function toggleSort(key: PresetSortKey) {
+  if (sortKey.value === key) {
+    sortDirection.value = sortDirection.value === 'asc' ? 'desc' : 'asc';
+  } else {
+    sortKey.value = key;
+    sortDirection.value = key === 'name' ? 'asc' : 'desc';
+  }
+}
+
+function handleSortKeyChange(event: Event) {
+  const next = (event.target as HTMLSelectElement).value as PresetSortKey;
+  if (next !== 'name' && next !== 'channels' && next !== 'updated') return;
+  sortKey.value = next;
+  sortDirection.value = next === 'name' ? 'asc' : 'desc';
+}
+
+function getAriaSort(key: PresetSortKey): 'ascending' | 'descending' | 'none' {
+  if (sortKey.value !== key) return 'none';
+  return sortDirection.value === 'asc' ? 'ascending' : 'descending';
+}
+
+const sortedPresets = computed(() => {
+  const multiplier = sortDirection.value === 'asc' ? 1 : -1;
+  return [...presets.value].sort((a, b) => {
+    let diff = 0;
+    if (sortKey.value === 'name') {
+      diff = a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+    } else if (sortKey.value === 'channels') {
+      diff = a.total_channels - b.total_channels;
+    } else {
+      const timeA = Date.parse(a.updated_at);
+      const timeB = Date.parse(b.updated_at);
+      diff = (Number.isNaN(timeA) ? 0 : timeA) - (Number.isNaN(timeB) ? 0 : timeB);
+    }
+    if (diff !== 0) return diff * multiplier;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+  });
+});
 
 const selectedPresetIdSet = computed(() => new Set(selectedPresetIds.value));
 const selectedCount = computed(() => selectedPresetIds.value.length);
@@ -205,40 +260,70 @@ async function handleDeletePreset(preset: Preset) {
           </template>
           {{ presets.length }} {{ presets.length === 1 ? 'preset' : 'presets' }}
         </div>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            :disabled="allPresetsSelected || deletingSelected"
-            class="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 whitespace-nowrap disabled:opacity-50"
-            @click="handleBulkSelect(true)"
-          >
-            Select All
-          </button>
-          <button
-            type="button"
-            :disabled="selectedCount === 0 || deletingSelected"
-            class="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 whitespace-nowrap disabled:opacity-50"
-            @click="handleBulkSelect(false)"
-          >
-            Deselect All
-          </button>
-          <button
-            type="button"
-            :disabled="selectedCount === 0 || deletingSelected"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/70 rounded hover:bg-red-50 dark:hover:bg-red-950/50 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-            @click="handleDeleteSelected"
-          >
-            <Trash2 class="w-3.5 h-3.5" />
-            <span>
-              {{
-                deletingSelected
-                  ? 'Deleting...'
-                  : selectedCount > 0
-                    ? `Delete Selected (${selectedCount})`
-                    : 'Delete Selected'
-              }}
-            </span>
-          </button>
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="inline-flex items-center gap-1.5">
+            <label
+              for="preset-sort-select"
+              class="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap"
+            >
+              Sort by
+            </label>
+            <select
+              id="preset-sort-select"
+              :value="sortKey"
+              class="px-2 py-1 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+              @change="handleSortKeyChange"
+            >
+              <option value="name">Name</option>
+              <option value="channels">Channels</option>
+              <option value="updated">Updated</option>
+            </select>
+            <button
+              type="button"
+              class="inline-flex items-center justify-center p-1 text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70"
+              :title="sortDirection === 'asc' ? 'Sort ascending (click for descending)' : 'Sort descending (click for ascending)'"
+              :aria-label="sortDirection === 'asc' ? 'Sort ascending' : 'Sort descending'"
+              @click="sortDirection = sortDirection === 'asc' ? 'desc' : 'asc'"
+            >
+              <ArrowUp v-if="sortDirection === 'asc'" class="w-3.5 h-3.5" />
+              <ArrowDown v-else class="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              :disabled="allPresetsSelected || deletingSelected"
+              class="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 whitespace-nowrap disabled:opacity-50"
+              @click="handleBulkSelect(true)"
+            >
+              Select All
+            </button>
+            <button
+              type="button"
+              :disabled="selectedCount === 0 || deletingSelected"
+              class="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 whitespace-nowrap disabled:opacity-50"
+              @click="handleBulkSelect(false)"
+            >
+              Deselect All
+            </button>
+            <button
+              type="button"
+              :disabled="selectedCount === 0 || deletingSelected"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/70 rounded hover:bg-red-50 dark:hover:bg-red-950/50 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              @click="handleDeleteSelected"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+              <span>
+                {{
+                  deletingSelected
+                    ? 'Deleting...'
+                    : selectedCount > 0
+                      ? `Delete Selected (${selectedCount})`
+                      : 'Delete Selected'
+                }}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -259,15 +344,48 @@ async function handleDeletePreset(preset: Preset) {
                   <span>Select</span>
                 </label>
               </th>
-              <th class="py-2.5 px-5">Preset Name</th>
-              <th class="py-2.5 px-4 text-right">Channels</th>
-              <th class="py-2.5 px-4">Updated</th>
+              <th class="py-2.5 px-5" :aria-sort="getAriaSort('name')">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  @click="toggleSort('name')"
+                >
+                  <span>Preset Name</span>
+                  <ArrowUp v-if="sortKey === 'name' && sortDirection === 'asc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowDown v-else-if="sortKey === 'name' && sortDirection === 'desc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowUpDown v-else class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                </button>
+              </th>
+              <th class="py-2.5 px-4 text-right" :aria-sort="getAriaSort('channels')">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 ml-auto hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  @click="toggleSort('channels')"
+                >
+                  <span>Channels</span>
+                  <ArrowUp v-if="sortKey === 'channels' && sortDirection === 'asc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowDown v-else-if="sortKey === 'channels' && sortDirection === 'desc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowUpDown v-else class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                </button>
+              </th>
+              <th class="py-2.5 px-4" :aria-sort="getAriaSort('updated')">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  @click="toggleSort('updated')"
+                >
+                  <span>Updated</span>
+                  <ArrowUp v-if="sortKey === 'updated' && sortDirection === 'asc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowDown v-else-if="sortKey === 'updated' && sortDirection === 'desc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowUpDown v-else class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                </button>
+              </th>
               <th class="py-2.5 px-5 text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
             <tr
-              v-for="preset in presets"
+              v-for="preset in sortedPresets"
               :key="preset.id"
               class="transition-colors"
               :class="
