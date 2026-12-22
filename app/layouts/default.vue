@@ -13,7 +13,6 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-vue-next';
-import { formatNumber } from '~/utils/format';
 
 const route = useRoute();
 const { setTheme } = useTheme();
@@ -24,7 +23,6 @@ const {
   projects,
   workspaceUserId,
   totalChannels,
-  totalProgrammes,
   refreshAll,
   clearWorkspaceData,
 } = useWorkspaceData();
@@ -285,23 +283,6 @@ const activeConfigureLabel = computed(() => {
             <Moon class="w-3.5 h-3.5" />
             <span>Dark</span>
           </button>
-        </div>
-      </div>
-
-      <!-- SQLite Storage Summary -->
-      <div class="p-4 border-t border-slate-200 dark:border-slate-800 text-xs space-y-2 shrink-0">
-        <div class="font-medium text-slate-700 dark:text-slate-300">SQLite Store</div>
-        <div class="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span>Channels</span>
-          <span class="font-mono text-slate-800 dark:text-slate-200 tabular-nums">{{
-            formatNumber(totalChannels)
-          }}</span>
-        </div>
-        <div class="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span>Programmes</span>
-          <span class="font-mono text-slate-800 dark:text-slate-200 tabular-nums">{{
-            formatNumber(totalProgrammes)
-          }}</span>
         </div>
       </div>
 

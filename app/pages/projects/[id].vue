@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpDown,
   CheckSquare,
   Copy,
   Download,
@@ -132,6 +133,60 @@ const filteredProjectChannels = computed(() => {
 });
 
 const hasActiveFilter = computed(() => channelFilter.value.trim().length > 0);
+
+type ProjectChannelSortKey = 'order' | 'name' | 'presets' | 'export';
+type SortDirection = 'asc' | 'desc';
+
+const sortKey = ref<ProjectChannelSortKey>('order');
+const sortDirection = ref<SortDirection>('asc');
+
+function toggleSort(key: Exclude<ProjectChannelSortKey, 'order'>) {
+  if (sortKey.value === key) {
+    sortDirection.value = sortDirection.value === 'asc' ? 'desc' : 'asc';
+  } else {
+    sortKey.value = key;
+    sortDirection.value = key === 'name' ? 'asc' : 'desc';
+  }
+}
+
+function handleSortKeyChange(event: Event) {
+  const next = (event.target as HTMLSelectElement).value as ProjectChannelSortKey;
+  if (next !== 'order' && next !== 'name' && next !== 'presets' && next !== 'export') return;
+  sortKey.value = next;
+  if (next === 'order' || next === 'name') {
+    sortDirection.value = 'asc';
+  } else {
+    sortDirection.value = 'desc';
+  }
+}
+
+function getAriaSort(key: Exclude<ProjectChannelSortKey, 'order'>): 'ascending' | 'descending' | 'none' {
+  if (sortKey.value !== key) return 'none';
+  return sortDirection.value === 'asc' ? 'ascending' : 'descending';
+}
+
+const sortedProjectChannels = computed(() => {
+  if (sortKey.value === 'order') return filteredProjectChannels.value;
+  const multiplier = sortDirection.value === 'asc' ? 1 : -1;
+  return [...filteredProjectChannels.value].sort((a, b) => {
+    let diff = 0;
+    if (sortKey.value === 'name') {
+      diff = a.output_display_name.localeCompare(b.output_display_name, undefined, {
+        sensitivity: 'base',
+        numeric: true,
+      });
+    } else if (sortKey.value === 'presets') {
+      diff = a.presets.length - b.presets.length;
+    } else {
+      diff = a.is_selected - b.is_selected;
+    }
+    if (diff !== 0) return diff * multiplier;
+    return a.output_display_name.localeCompare(b.output_display_name, undefined, {
+      sensitivity: 'base',
+      numeric: true,
+    });
+  });
+});
 
 const selectedCount = computed(
   () => projectChannels.value.filter((c) => c.is_selected === 1).length,
@@ -756,13 +811,46 @@ async function confirmAddPickerChannels() {
           </button>
         </div>
 
-        <div class="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap">
-          <template v-if="hasActiveFilter">
-            Showing {{ filteredProjectChannels.length }} of {{ projectChannels.length }} channels
-          </template>
-          <template v-else>
-            {{ projectChannels.length }} {{ projectChannels.length === 1 ? 'channel' : 'channels' }}
-          </template>
+        <div class="flex flex-wrap items-center gap-3 shrink-0">
+          <div class="inline-flex items-center gap-1.5">
+            <label
+              for="project-channel-sort-select"
+              class="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap"
+            >
+              Sort by
+            </label>
+            <select
+              id="project-channel-sort-select"
+              :value="sortKey"
+              class="px-2 py-1 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 dark:focus:border-blue-500"
+              @change="handleSortKeyChange"
+            >
+              <option value="order">Default Order</option>
+              <option value="name">Channel Name</option>
+              <option value="presets">Presets Assigned</option>
+              <option value="export">Export</option>
+            </select>
+            <button
+              v-if="sortKey !== 'order'"
+              type="button"
+              class="inline-flex items-center justify-center p-1 text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70"
+              :title="sortDirection === 'asc' ? 'Sort ascending (click for descending)' : 'Sort descending (click for ascending)'"
+              :aria-label="sortDirection === 'asc' ? 'Sort ascending' : 'Sort descending'"
+              @click="sortDirection = sortDirection === 'asc' ? 'desc' : 'asc'"
+            >
+              <ArrowUp v-if="sortDirection === 'asc'" class="w-3.5 h-3.5" />
+              <ArrowDown v-else class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div class="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap">
+            <template v-if="hasActiveFilter">
+              Showing {{ filteredProjectChannels.length }} of {{ projectChannels.length }} channels
+            </template>
+            <template v-else>
+              {{ projectChannels.length }} {{ projectChannels.length === 1 ? 'channel' : 'channels' }}
+            </template>
+          </div>
         </div>
       </div>
 
@@ -814,17 +902,50 @@ async function confirmAddPickerChannels() {
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-medium text-slate-600 dark:text-slate-400">
-              <th class="py-2.5 px-3 w-10 text-center">Export</th>
-              <th class="py-2.5 px-3 w-56">Output Channel</th>
+              <th class="py-2.5 px-3 w-20 text-center" :aria-sort="getAriaSort('export')">
+                <button
+                  type="button"
+                  class="inline-flex items-center justify-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  @click="toggleSort('export')"
+                >
+                  <span>Export</span>
+                  <ArrowUp v-if="sortKey === 'export' && sortDirection === 'asc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowDown v-else-if="sortKey === 'export' && sortDirection === 'desc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowUpDown v-else class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                </button>
+              </th>
+              <th class="py-2.5 px-3 w-56" :aria-sort="getAriaSort('name')">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  @click="toggleSort('name')"
+                >
+                  <span>Output Channel</span>
+                  <ArrowUp v-if="sortKey === 'name' && sortDirection === 'asc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowDown v-else-if="sortKey === 'name' && sortDirection === 'desc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowUpDown v-else class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                </button>
+              </th>
               <th class="py-2.5 px-3">Currently Playing</th>
-              <th class="py-2.5 px-3 w-44">Preset Fallbacks</th>
+              <th class="py-2.5 px-3 w-44" :aria-sort="getAriaSort('presets')">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  @click="toggleSort('presets')"
+                >
+                  <span>Preset Fallbacks</span>
+                  <ArrowUp v-if="sortKey === 'presets' && sortDirection === 'asc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowDown v-else-if="sortKey === 'presets' && sortDirection === 'desc'" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <ArrowUpDown v-else class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                </button>
+              </th>
               <th class="py-2.5 px-3 text-right w-36">Resolved</th>
               <th class="py-2.5 px-3 text-right w-12"></th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-200 dark:divide-slate-800 text-sm align-top">
             <tr
-              v-for="row in filteredProjectChannels"
+              v-for="row in sortedProjectChannels"
               :key="row.id"
               class="transition-colors"
               :class="
