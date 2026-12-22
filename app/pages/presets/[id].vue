@@ -163,7 +163,8 @@ async function loadAllSourceChannels() {
   allSourceChannels.value = await api.getChannels(null, undefined, { includeNowPlaying: true });
 }
 
-async function loadPresetDetails(id: string | null) {
+async function loadPresetDetails(id: string | null, options?: { silent?: boolean }) {
+  const silent = options?.silent === true;
   if (!id) {
     notFound.value = true;
     activePreset.value = null;
@@ -171,24 +172,30 @@ async function loadPresetDetails(id: string | null) {
     return;
   }
 
-  loadingPresetChannels.value = true;
+  if (!silent) {
+    loadingPresetChannels.value = true;
+    notFound.value = false;
+  }
   errorMsg.value = null;
-  notFound.value = false;
   try {
     const data = await api.getPresetChannels(id);
     activePreset.value = data.preset;
     presetChannels.value = data.channels;
     const validIds = new Set(data.channels.map((c) => c.id));
-    selectedRowIds.value = selectedRowIds.value.filter((id) => validIds.has(id));
+    selectedRowIds.value = selectedRowIds.value.filter((rowId) => validIds.has(rowId));
     editingPresetName.value = data.preset.name;
     editingPresetDesc.value = data.preset.description ?? '';
   } catch (err) {
-    notFound.value = true;
-    activePreset.value = null;
-    presetChannels.value = [];
+    if (!silent) {
+      notFound.value = true;
+      activePreset.value = null;
+      presetChannels.value = [];
+    }
     errorMsg.value = err instanceof Error ? err.message : 'Failed to load preset.';
   } finally {
-    loadingPresetChannels.value = false;
+    if (!silent) {
+      loadingPresetChannels.value = false;
+    }
   }
 }
 
@@ -250,11 +257,12 @@ async function handleSavePresetMeta() {
       description: editingPresetDesc.value.trim(),
     });
     activePreset.value = updated;
+    presets.value = presets.value.map((p) => (p.id === updated.id ? { ...p, ...updated } : p));
     isEditingHeader.value = false;
-    await refreshPresets();
-    if (updated.slug && updated.slug !== presetId.value) {
-      await navigateTo(`/presets/${updated.slug}`, { replace: true });
+    if (import.meta.client && updated.slug && updated.slug !== presetId.value) {
+      window.history.replaceState(window.history.state, '', `/presets/${updated.slug}`);
     }
+    void refreshPresets().catch(() => {});
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to update preset.';
   }
@@ -290,7 +298,10 @@ async function handleDuplicatePreset() {
 async function handleXmlUpdated(result: UpdatePresetXmlResult) {
   showUpdateXmlModal.value = false;
   if (!activePreset.value) return;
-  await Promise.all([loadPresetDetails(activePreset.value.id), refreshPresets()]);
+  await Promise.all([
+    loadPresetDetails(activePreset.value.id, { silent: true }),
+    refreshPresets(),
+  ]);
 
   const parts: string[] = [];
   if (result.addedCount > 0) {
@@ -319,9 +330,9 @@ async function handleRowUpdate(
   try {
     await api.updatePresetChannel(activePreset.value.id, row.id, patch);
     if (patch.sources !== undefined || patch.is_selected !== undefined) {
-      await loadPresetDetails(activePreset.value.id);
-      await refreshPresets();
+      await loadPresetDetails(activePreset.value.id, { silent: true });
     }
+    void refreshPresets().catch(() => {});
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to update channel mapping.';
   }
@@ -481,6 +492,8 @@ async function handleMoveSelected() {
       idsToMove,
       moveTargetPresetId.value,
     );
+    const moveIdSet = new Set(idsToMove);
+    presetChannels.value = presetChannels.value.filter((c) => !moveIdSet.has(c.id));
     showMoveModal.value = false;
     selectedRowIds.value = [];
     feedbackMsg.value = `Moved ${res.moved} selected ${res.moved === 1 ? 'channel' : 'channels'} to "${res.targetPreset.name}".`;
@@ -488,8 +501,10 @@ async function handleMoveSelected() {
       slug: res.targetPreset.slug,
       name: res.targetPreset.name,
     };
-    await loadPresetDetails(activePreset.value.id);
-    await refreshPresets();
+    void Promise.all([
+      loadPresetDetails(activePreset.value.id, { silent: true }),
+      refreshPresets(),
+    ]).catch(() => {});
   } catch (err) {
     moveModalError.value =
       err instanceof Error ? err.message : 'Failed to move selected channels.';
@@ -505,13 +520,19 @@ async function handleDeleteSelected() {
   feedbackMsg.value = null;
   movedTargetLink.value = null;
   const idsToDelete = [...selectedRowIds.value];
+  const deleteIdSet = new Set(idsToDelete);
+  const previousChannels = presetChannels.value;
   try {
     const res = await api.removePresetChannels(activePreset.value.id, idsToDelete);
+    presetChannels.value = presetChannels.value.filter((c) => !deleteIdSet.has(c.id));
     selectedRowIds.value = [];
     feedbackMsg.value = `Deleted ${res.deleted} selected ${res.deleted === 1 ? 'channel' : 'channels'} from "${activePreset.value.name}".`;
-    await loadPresetDetails(activePreset.value.id);
-    await refreshPresets();
+    void Promise.all([
+      loadPresetDetails(activePreset.value.id, { silent: true }),
+      refreshPresets(),
+    ]).catch(() => {});
   } catch (err) {
+    presetChannels.value = previousChannels;
     errorMsg.value = err instanceof Error ? err.message : 'Failed to delete selected channels.';
   } finally {
     deletingSelected.value = false;
@@ -520,10 +541,23 @@ async function handleDeleteSelected() {
 
 async function handleRemoveRow(row: PresetChannel) {
   if (!activePreset.value) return;
-  await api.removePresetChannel(activePreset.value.id, row.id);
+  errorMsg.value = null;
+  movedTargetLink.value = null;
+  const previousChannels = presetChannels.value;
+  const previousSelected = selectedRowIds.value;
+  presetChannels.value = presetChannels.value.filter((c) => c.id !== row.id);
   selectedRowIds.value = selectedRowIds.value.filter((id) => id !== row.id);
-  await loadPresetDetails(activePreset.value.id);
-  await refreshPresets();
+  try {
+    await api.removePresetChannel(activePreset.value.id, row.id);
+    void Promise.all([
+      loadPresetDetails(activePreset.value.id, { silent: true }),
+      refreshPresets(),
+    ]).catch(() => {});
+  } catch (err) {
+    presetChannels.value = previousChannels;
+    selectedRowIds.value = previousSelected;
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to remove channel.';
+  }
 }
 
 // Channel picker modal helpers
@@ -644,8 +678,10 @@ async function confirmAddPickerChannels() {
     const res = await api.addPresetChannels(activePreset.value.id, items);
     showAddChannelsModal.value = false;
     feedbackMsg.value = `Added ${res.added} ${res.added === 1 ? 'channel' : 'channels'} to "${activePreset.value.name}".`;
-    await loadPresetDetails(activePreset.value.id);
-    await refreshPresets();
+    await Promise.all([
+      loadPresetDetails(activePreset.value.id, { silent: true }),
+      refreshPresets(),
+    ]);
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to add channels.';
   } finally {

@@ -202,7 +202,8 @@ async function loadAllPresetChannels() {
   allPresetChannels.value = await api.getAllPresetChannels();
 }
 
-async function loadProjectDetails(id: string | null) {
+async function loadProjectDetails(id: string | null, options?: { silent?: boolean }) {
+  const silent = options?.silent === true;
   if (!id) {
     notFound.value = true;
     activeProject.value = null;
@@ -210,9 +211,11 @@ async function loadProjectDetails(id: string | null) {
     return;
   }
 
-  loadingProjectChannels.value = true;
+  if (!silent) {
+    loadingProjectChannels.value = true;
+    notFound.value = false;
+  }
   errorMsg.value = null;
-  notFound.value = false;
   try {
     const data = await api.getProjectChannels(id);
     activeProject.value = data.project;
@@ -220,12 +223,16 @@ async function loadProjectDetails(id: string | null) {
     editingProjectName.value = data.project.name;
     editingProjectDesc.value = data.project.description ?? '';
   } catch (err) {
-    notFound.value = true;
-    activeProject.value = null;
-    projectChannels.value = [];
+    if (!silent) {
+      notFound.value = true;
+      activeProject.value = null;
+      projectChannels.value = [];
+    }
     errorMsg.value = err instanceof Error ? err.message : 'Failed to load project.';
   } finally {
-    loadingProjectChannels.value = false;
+    if (!silent) {
+      loadingProjectChannels.value = false;
+    }
   }
 }
 
@@ -238,6 +245,18 @@ watch(initialProjectData, (next) => {
   errorMsg.value = next.error;
   editingProjectName.value = next.project?.name ?? '';
   editingProjectDesc.value = next.project?.description ?? '';
+});
+
+const activeProjectIdState = useState<string | null>('epg-active-project-id', () => null);
+watch(
+  () => activeProject.value?.id ?? null,
+  (id) => {
+    activeProjectIdState.value = id;
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  activeProjectIdState.value = null;
 });
 
 watch(projectId, () => {
@@ -284,11 +303,12 @@ async function handleSaveProjectMeta() {
       description: editingProjectDesc.value.trim(),
     });
     activeProject.value = updated;
+    projects.value = projects.value.map((p) => (p.id === updated.id ? { ...p, ...updated } : p));
     isEditingHeader.value = false;
-    await refreshProjects();
-    if (updated.slug && updated.slug !== projectId.value) {
-      await navigateTo(`/projects/${updated.slug}`, { replace: true });
+    if (import.meta.client && updated.slug && updated.slug !== projectId.value) {
+      window.history.replaceState(window.history.state, '', `/projects/${updated.slug}`);
     }
+    void refreshProjects().catch(() => {});
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to update project.';
   }
@@ -324,7 +344,10 @@ async function handleDuplicateProject() {
 async function handleXmlUpdated(result: UpdatePresetXmlResult) {
   showUpdateXmlModal.value = false;
   if (!activeProject.value) return;
-  await Promise.all([loadProjectDetails(activeProject.value.id), refreshProjects()]);
+  await Promise.all([
+    loadProjectDetails(activeProject.value.id, { silent: true }),
+    refreshProjects(),
+  ]);
 
   const parts: string[] = [];
   if (result.addedCount > 0) {
@@ -350,13 +373,20 @@ async function handleRowUpdate(
 ) {
   if (!activeProject.value) return;
   errorMsg.value = null;
+  const previousSelected = row.is_selected;
+  if (patch.is_selected !== undefined) {
+    row.is_selected = patch.is_selected ? 1 : 0;
+  }
   try {
     await api.updateProjectChannel(activeProject.value.id, row.id, patch);
-    if (patch.preset_channel_ids !== undefined || patch.is_selected !== undefined) {
-      await loadProjectDetails(activeProject.value.id);
-      await refreshProjects();
+    if (patch.preset_channel_ids !== undefined) {
+      await loadProjectDetails(activeProject.value.id, { silent: true });
     }
+    void refreshProjects().catch(() => {});
   } catch (err) {
+    if (patch.is_selected !== undefined) {
+      row.is_selected = previousSelected;
+    }
     errorMsg.value = err instanceof Error ? err.message : 'Failed to update channel mapping.';
   }
 }
@@ -451,20 +481,48 @@ async function saveModalFallbacks() {
 
 async function handleBulkSelect(selectAll: boolean) {
   if (!activeProject.value) return;
+  errorMsg.value = null;
   const scopedIds = hasActiveFilter.value
     ? filteredProjectChannels.value.map((c) => c.id)
     : undefined;
   if (scopedIds && scopedIds.length === 0) return;
-  await api.bulkSelectProjectChannels(activeProject.value.id, selectAll, scopedIds);
-  await loadProjectDetails(activeProject.value.id);
-  await refreshProjects();
+
+  const scopedSet = scopedIds ? new Set(scopedIds) : null;
+  const previousStates = new Map<string, number>();
+  for (const ch of projectChannels.value) {
+    if (!scopedSet || scopedSet.has(ch.id)) {
+      previousStates.set(ch.id, ch.is_selected);
+      ch.is_selected = selectAll ? 1 : 0;
+    }
+  }
+
+  try {
+    await api.bulkSelectProjectChannels(activeProject.value.id, selectAll, scopedIds);
+    void refreshProjects().catch(() => {});
+  } catch (err) {
+    for (const ch of projectChannels.value) {
+      const prev = previousStates.get(ch.id);
+      if (prev !== undefined) ch.is_selected = prev;
+    }
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to update channel selection.';
+  }
 }
 
 async function handleRemoveRow(row: ProjectChannel) {
   if (!activeProject.value) return;
-  await api.removeProjectChannel(activeProject.value.id, row.id);
-  await loadProjectDetails(activeProject.value.id);
-  await refreshProjects();
+  errorMsg.value = null;
+  const previousChannels = projectChannels.value;
+  projectChannels.value = projectChannels.value.filter((c) => c.id !== row.id);
+  try {
+    await api.removeProjectChannel(activeProject.value.id, row.id);
+    void Promise.all([
+      loadProjectDetails(activeProject.value.id, { silent: true }),
+      refreshProjects(),
+    ]).catch(() => {});
+  } catch (err) {
+    projectChannels.value = previousChannels;
+    errorMsg.value = err instanceof Error ? err.message : 'Failed to remove channel.';
+  }
 }
 
 // Add Channels from Presets modal helpers
@@ -573,8 +631,10 @@ async function confirmAddPickerChannels() {
     const res = await api.addProjectChannels(activeProject.value.id, items);
     showAddChannelsModal.value = false;
     feedbackMsg.value = `Added ${res.added} ${res.added === 1 ? 'channel' : 'channels'} to "${activeProject.value.name}".`;
-    await loadProjectDetails(activeProject.value.id);
-    await refreshProjects();
+    await Promise.all([
+      loadProjectDetails(activeProject.value.id, { silent: true }),
+      refreshProjects(),
+    ]);
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : 'Failed to add channels.';
   } finally {

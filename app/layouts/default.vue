@@ -106,16 +106,28 @@ const activeRouteSlug = computed<string | null>(() => {
   return raw.trim();
 });
 
+const activeProjectIdState = useState<string | null>('epg-active-project-id', () => null);
+
 const activeRouteProject = computed(() => {
   const slugOrId = activeRouteSlug.value;
-  if (!slugOrId) return null;
-  return projects.value.find((p) => p.id === slugOrId || p.slug === slugOrId) ?? null;
+  if (slugOrId) {
+    const bySlug = projects.value.find((p) => p.id === slugOrId || p.slug === slugOrId);
+    if (bySlug) return bySlug;
+  }
+  if (currentSection.value === 'projects' && activeProjectIdState.value) {
+    return projects.value.find((p) => p.id === activeProjectIdState.value) ?? null;
+  }
+  return null;
 });
 
 const activeExportPath = computed(() => {
-  if (currentSection.value === 'projects' && activeRouteSlug.value) {
-    const slug = activeRouteProject.value?.slug ?? activeRouteSlug.value;
-    return `/export/${slug}`;
+  if (currentSection.value === 'projects') {
+    if (activeRouteProject.value) {
+      return `/export/${activeRouteProject.value.slug}`;
+    }
+    if (activeRouteSlug.value) {
+      return `/export/${activeRouteSlug.value}`;
+    }
   }
   const firstProject = projects.value[0];
   if (firstProject) {

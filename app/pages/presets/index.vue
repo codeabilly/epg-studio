@@ -113,12 +113,16 @@ async function handleDeleteSelected() {
   errorMsg.value = null;
   feedbackMsg.value = null;
   const idsToDelete = [...selectedPresetIds.value];
+  const deleteSet = new Set(idsToDelete);
+  const previousPresets = presets.value;
   try {
     const res = await api.deletePresets(idsToDelete);
+    presets.value = presets.value.filter((p) => !deleteSet.has(p.id));
     selectedPresetIds.value = [];
     feedbackMsg.value = `Deleted ${res.deleted} selected ${res.deleted === 1 ? 'preset' : 'presets'}.`;
-    await refreshPresets();
+    void refreshPresets().catch(() => {});
   } catch (err) {
+    presets.value = previousPresets;
     errorMsg.value = err instanceof Error ? err.message : 'Failed to delete selected presets.';
   } finally {
     deletingSelected.value = false;
@@ -170,11 +174,16 @@ async function handleDeletePreset(preset: Preset) {
   deletingId.value = preset.id;
   errorMsg.value = null;
   feedbackMsg.value = null;
+  const previousPresets = presets.value;
+  const previousSelected = selectedPresetIds.value;
+  presets.value = presets.value.filter((p) => p.id !== preset.id);
+  selectedPresetIds.value = selectedPresetIds.value.filter((id) => id !== preset.id);
   try {
     await api.deletePreset(preset.id);
-    selectedPresetIds.value = selectedPresetIds.value.filter((id) => id !== preset.id);
-    await refreshPresets();
+    void refreshPresets().catch(() => {});
   } catch (err) {
+    presets.value = previousPresets;
+    selectedPresetIds.value = previousSelected;
     errorMsg.value = err instanceof Error ? err.message : 'Failed to delete preset.';
   } finally {
     deletingId.value = null;

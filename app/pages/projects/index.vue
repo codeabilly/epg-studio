@@ -63,10 +63,13 @@ async function handleDeleteProject(project: Project) {
   if (deletingId.value) return;
   deletingId.value = project.id;
   errorMsg.value = null;
+  const previousProjects = projects.value;
+  projects.value = projects.value.filter((p) => p.id !== project.id);
   try {
     await api.deleteProject(project.id);
-    await refreshProjects();
+    void refreshProjects().catch(() => {});
   } catch (err) {
+    projects.value = previousProjects;
     errorMsg.value = err instanceof Error ? err.message : 'Failed to delete project.';
   } finally {
     deletingId.value = null;
