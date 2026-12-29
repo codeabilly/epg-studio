@@ -212,6 +212,22 @@ function backfillPresetSlugsIfNeeded(): void {
   });
 }
 
+function ensureWebhookTokensTable(): void {
+  db.run(sql`
+    CREATE TABLE IF NOT EXISTS webhook_tokens (
+      user_id TEXT PRIMARY KEY NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL,
+      token_prefix TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT
+    )
+  `);
+  db.run(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_webhook_tokens_hash_unique
+      ON webhook_tokens(token_hash)
+  `);
+}
+
 export function initDatabase(): void {
   migrateLegacyPresetChannelsIfNeeded();
 
@@ -225,6 +241,7 @@ export function initDatabase(): void {
   }
 
   backfillPresetSlugsIfNeeded();
+  ensureWebhookTokensTable();
 }
 
 export interface ParsedChannelInput {

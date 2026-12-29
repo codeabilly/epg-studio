@@ -258,6 +258,20 @@ export const projects = sqliteTable(
   ],
 );
 
+export const webhookTokens = sqliteTable(
+  'webhook_tokens',
+  {
+    user_id: text('user_id')
+      .primaryKey()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    token_hash: text('token_hash').notNull(),
+    token_prefix: text('token_prefix').notNull(),
+    created_at: text('created_at').notNull(),
+    last_used_at: text('last_used_at'),
+  },
+  (table) => [uniqueIndex('idx_webhook_tokens_hash_unique').on(table.token_hash)],
+);
+
 export type UserRow = typeof user.$inferSelect;
 export type SourceRow = typeof sources.$inferSelect;
 export type ChannelRow = typeof channels.$inferSelect;
@@ -268,3 +282,4 @@ export type PresetChannelSourceRow = typeof presetChannelSources.$inferSelect;
 export type ProjectRow = typeof projects.$inferSelect;
 export type ProjectChannelRow = typeof projectChannels.$inferSelect;
 export type ProjectChannelPresetRow = typeof projectChannelPresets.$inferSelect;
+export type WebhookTokenRow = typeof webhookTokens.$inferSelect;

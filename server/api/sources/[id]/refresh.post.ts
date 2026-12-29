@@ -1,10 +1,8 @@
 import { and, eq } from 'drizzle-orm';
-import { db, replaceSourceData } from '../../../db';
-import { fetchEpgXmlFromUrl } from '../../../fetcher';
-import { buildSampleFeedA, buildSampleFeedB } from '../../../sampleData';
+import { db } from '../../../db';
 import { sources as sourcesTable } from '../../../schema';
 import { parseUuid } from '../../../utils/epg';
-import { filterProgrammesByExcludedText, parseXmltvContent } from '../../../xmltv';
+import { refreshSingleSource } from '../../../utils/sourceRefresh';
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireUserSession(event);
@@ -29,45 +27,14 @@ export default defineEventHandler(async (event) => {
     return { error: 'Uploaded XML sources have no remote URL to refresh.' };
   }
 
-  db.update(sourcesTable)
-    .set({ status: 'fetching', error_message: null })
-    .where(and(eq(sourcesTable.id, sourceId), eq(sourcesTable.user_id, user.id)))
-    .run();
-
-  try {
-    let xmlText: string;
-    if (existing.url === 'https://feeds.example.org/eurobroadcast-core.xml') {
-      xmlText = buildSampleFeedA();
-    } else if (existing.url === 'https://feeds.example.org/cinema-sports.xml.gz') {
-      xmlText = buildSampleFeedB();
-    } else {
-      xmlText = await fetchEpgXmlFromUrl(existing.url);
-    }
-
-    const { channels, programmes } = parseXmltvContent(xmlText);
-    const { filtered, excludedCount } = filterProgrammesByExcludedText(
-      programmes,
-      existing.programme_filter,
-      {
-        matchMode: existing.programme_filter_match_mode,
-        caseSensitive: existing.programme_filter_case_sensitive,
-      },
-    );
-    replaceSourceData(sourceId, channels, filtered);
-
-    const updated = db
-      .select()
-      .from(sourcesTable)
-      .where(and(eq(sourcesTable.id, sourceId), eq(sourcesTable.user_id, user.id)))
-      .get();
-    return { source: updated, excludedProgrammesCount: excludedCount };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Refresh failed.';
-    db.update(sourcesTable)
-      .set({ status: 'error', error_message: message })
-      .where(and(eq(sourcesTable.id, sourceId), eq(sourcesTable.user_id, user.id)))
-      .run();
+  const outcome = await refreshSingleSource(existing);
+  if (!outcome.ok) {
     setResponseStatus(event, 400);
-    return { error: message };
+    return { error: outcome.error ?? 'Refresh failed.' };
   }
+
+  return {
+    source: outcome.source,
+    excludedProgrammesCount: outcome.excludedProgrammesCount ?? 0,
+  };
 });

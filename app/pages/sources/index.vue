@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   FileCode2,
   FolderSearch,
+  KeyRound,
   Link2,
   ListFilter,
   Loader2,
@@ -11,6 +14,7 @@ import {
   RefreshCw,
   Trash2,
   Upload,
+  Webhook,
 } from 'lucide-vue-next';
 import type { ProgrammeFilterMatchMode, Source } from '~/types/epg';
 import { formatNumber, formatTimestamp as formatUtcOrLocalTimestamp, useHydrated } from '~/utils/format';
@@ -37,10 +41,114 @@ const successMsg = ref<string | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const editingFilterSource = ref<Source | null>(null);
 
+const webhookLoading = ref(false);
+const webhookBusy = ref(false);
+const webhookStatus = ref<{
+  configured: boolean;
+  endpointPath: string;
+  tokenPrefix: string | null;
+  createdAt: string | null;
+  lastUsedAt: string | null;
+}>({
+  configured: false,
+  endpointPath: '/api/sources/refresh-all',
+  tokenPrefix: null,
+  createdAt: null,
+  lastUsedAt: null,
+});
+const freshWebhookToken = ref<string | null>(null);
+const webhookError = ref<string | null>(null);
+const copiedField = ref<'url' | 'token' | 'curl' | null>(null);
+const webhookOrigin = ref('');
+
+const webhookFullUrl = computed(() =>
+  webhookOrigin.value
+    ? `${webhookOrigin.value}${webhookStatus.value.endpointPath}`
+    : webhookStatus.value.endpointPath,
+);
+
+const webhookCurlExample = computed(() => {
+  const tokenPlaceholder = freshWebhookToken.value || '<YOUR_WEBHOOK_TOKEN>';
+  return `curl -X POST "${webhookFullUrl.value}" -H "Authorization: Bearer ${tokenPlaceholder}"`;
+});
+
 const refreshableSources = computed(() =>
   sources.value.filter((s) => !s.url.startsWith('manual://')),
 );
 const isAnyRefreshing = computed(() => refreshingAll.value || refreshingId.value !== null);
+
+async function loadWebhookStatus() {
+  webhookLoading.value = true;
+  webhookError.value = null;
+  try {
+    webhookStatus.value = await api.getSourceWebhook();
+  } catch (err) {
+    webhookError.value = err instanceof Error ? err.message : 'Failed to load webhook status.';
+  } finally {
+    webhookLoading.value = false;
+  }
+}
+
+async function handleGenerateWebhookToken() {
+  if (webhookBusy.value) return;
+  webhookBusy.value = true;
+  webhookError.value = null;
+  copiedField.value = null;
+  try {
+    const res = await api.rotateSourceWebhook();
+    webhookStatus.value = {
+      configured: res.configured,
+      endpointPath: res.endpointPath,
+      tokenPrefix: res.tokenPrefix,
+      createdAt: res.createdAt,
+      lastUsedAt: res.lastUsedAt,
+    };
+    freshWebhookToken.value = res.token;
+  } catch (err) {
+    webhookError.value = err instanceof Error ? err.message : 'Failed to generate webhook token.';
+  } finally {
+    webhookBusy.value = false;
+  }
+}
+
+async function handleRevokeWebhookToken() {
+  if (webhookBusy.value) return;
+  webhookBusy.value = true;
+  webhookError.value = null;
+  copiedField.value = null;
+  try {
+    await api.revokeSourceWebhook();
+    freshWebhookToken.value = null;
+    webhookStatus.value = {
+      configured: false,
+      endpointPath: webhookStatus.value.endpointPath,
+      tokenPrefix: null,
+      createdAt: null,
+      lastUsedAt: null,
+    };
+  } catch (err) {
+    webhookError.value = err instanceof Error ? err.message : 'Failed to revoke webhook token.';
+  } finally {
+    webhookBusy.value = false;
+  }
+}
+
+async function copyWebhookValue(value: string, field: 'url' | 'token' | 'curl') {
+  try {
+    await navigator.clipboard.writeText(value);
+    copiedField.value = field;
+    setTimeout(() => {
+      if (copiedField.value === field) copiedField.value = null;
+    }, 1800);
+  } catch {
+    webhookError.value = 'Could not copy to clipboard. Copy the value manually.';
+  }
+}
+
+onMounted(() => {
+  webhookOrigin.value = window.location.origin;
+  void loadWebhookStatus();
+});
 
 function formatFilterRuleLabel(source: Source): string {
   const modeMap: Record<ProgrammeFilterMatchMode, string> = {
@@ -573,6 +681,142 @@ async function handleFilterSaved(updated: Source & { excludedProgrammesCount?: n
             </tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- Server-Side Webhook Refresh -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <Webhook class="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+            <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Webhook Refresh
+            </h2>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Trigger a server-side refresh for all remote sources in your account using a private bearer token.
+          </p>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            :disabled="webhookBusy || webhookLoading"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50 whitespace-nowrap"
+            @click="handleGenerateWebhookToken"
+          >
+            <KeyRound class="w-3.5 h-3.5" />
+            <span>
+              {{
+                webhookBusy
+                  ? 'Saving...'
+                  : webhookStatus.configured
+                    ? 'Rotate Token'
+                    : 'Generate Token'
+              }}
+            </span>
+          </button>
+          <button
+            v-if="webhookStatus.configured"
+            type="button"
+            :disabled="webhookBusy || webhookLoading"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800/70 rounded-md hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors disabled:opacity-50 whitespace-nowrap"
+            @click="handleRevokeWebhookToken"
+          >
+            <Trash2 class="w-3.5 h-3.5" />
+            <span>Revoke</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <div
+          v-if="webhookError"
+          class="p-3 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 text-xs text-red-800 dark:text-red-200"
+        >
+          {{ webhookError }}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+          <div class="flex items-center gap-2">
+            <span class="font-medium text-slate-700 dark:text-slate-300">Status:</span>
+            <span v-if="webhookLoading">Checking...</span>
+            <span v-else-if="webhookStatus.configured" class="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
+              <CheckCircle2 class="w-3.5 h-3.5" />
+              <span>Active</span>
+              <span class="font-mono text-slate-600 dark:text-slate-300 font-normal">
+                ({{ webhookStatus.tokenPrefix }}••••)
+              </span>
+            </span>
+            <span v-else class="text-slate-500 dark:text-slate-400">Not configured</span>
+          </div>
+
+          <div v-if="webhookStatus.configured" class="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            Last used: {{ webhookStatus.lastUsedAt ? formatTimestamp(webhookStatus.lastUsedAt) : 'Never' }}
+          </div>
+        </div>
+
+        <!-- One-time freshly generated token -->
+        <div
+          v-if="freshWebhookToken"
+          class="p-3.5 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 space-y-2"
+        >
+          <p class="text-xs font-medium text-amber-900 dark:text-amber-200">
+            Copy this token now — it is stored as a secure hash and will not be shown again.
+          </p>
+          <div class="flex items-center gap-2">
+            <code class="flex-1 px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-950 border border-amber-200 dark:border-amber-800/70 rounded text-slate-900 dark:text-slate-100 overflow-x-auto whitespace-nowrap">
+              {{ freshWebhookToken }}
+            </code>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 shrink-0"
+              @click="copyWebhookValue(freshWebhookToken, 'token')"
+            >
+              <Check v-if="copiedField === 'token'" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <Copy v-else class="w-3.5 h-3.5" />
+              <span>{{ copiedField === 'token' ? 'Copied' : 'Copy' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Endpoint & example cURL -->
+        <div class="space-y-2">
+          <div class="text-xs font-medium text-slate-700 dark:text-slate-300">Endpoint</div>
+          <div class="flex items-center gap-2">
+            <code class="flex-1 px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded text-slate-800 dark:text-slate-200 overflow-x-auto whitespace-nowrap">
+              POST {{ webhookFullUrl }}
+            </code>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 shrink-0"
+              @click="copyWebhookValue(webhookFullUrl, 'url')"
+            >
+              <Check v-if="copiedField === 'url'" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <Copy v-else class="w-3.5 h-3.5" />
+              <span>{{ copiedField === 'url' ? 'Copied' : 'Copy URL' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="text-xs font-medium text-slate-700 dark:text-slate-300">Example request</div>
+          <div class="flex items-center gap-2">
+            <code class="flex-1 px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded text-slate-700 dark:text-slate-300 overflow-x-auto whitespace-nowrap">
+              {{ webhookCurlExample }}
+            </code>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-700/70 shrink-0"
+              @click="copyWebhookValue(webhookCurlExample, 'curl')"
+            >
+              <Check v-if="copiedField === 'curl'" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <Copy v-else class="w-3.5 h-3.5" />
+              <span>{{ copiedField === 'curl' ? 'Copied' : 'Copy' }}</span>
+            </button>
+          </div>
+        </div>
       </div>
     </section>
 

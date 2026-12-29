@@ -132,6 +132,31 @@ export function createApi(fetcher: typeof $fetch = $fetch) {
       };
     },
 
+    async getSourceWebhook(): Promise<{
+      configured: boolean;
+      endpointPath: string;
+      tokenPrefix: string | null;
+      createdAt: string | null;
+      lastUsedAt: string | null;
+    }> {
+      return request('/api/sources/webhook');
+    },
+
+    async rotateSourceWebhook(): Promise<{
+      configured: boolean;
+      endpointPath: string;
+      token: string;
+      tokenPrefix: string;
+      createdAt: string;
+      lastUsedAt: string | null;
+    }> {
+      return request('/api/sources/webhook', { method: 'POST' });
+    },
+
+    async revokeSourceWebhook(): Promise<{ revoked: boolean }> {
+      return request('/api/sources/webhook', { method: 'DELETE' });
+    },
+
     async updateSourceFilter(
       id: string,
       programmeFilter: string | null,
